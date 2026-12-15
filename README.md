@@ -67,6 +67,6 @@ Integração com as vozes neurais e nativas disponíveis no navegador/sistema op
 
 - **HTML5 & Tailwind CSS** (via CDN)
 - **ONNX Runtime Web (`onnxruntime-web@1.20.1`)** — Execução local de grafos VITS/ONNX
-- **Hugging Face Transformers.js (`@huggingface/transformers@4`)** — Pipeline Supertonic-3 ONNX
+- **Hugging Face Transformers.js (`@huggingface/transformers@4`)** — Pipeline ONNX
 - **eSpeak-NG WASM (`espeak-phonemizer@0.2.0`)** — Conversão texto-para-fonema IPA em `pt-BR`
 - **Web Speech API, Web Audio API & Cache Storage API** — Síntese nativa, análise espectral e persistência offline
