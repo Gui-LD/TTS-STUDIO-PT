@@ -1,0 +1,1771 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Estúdio TTS Português — ONNX Local (WebGPU / WASM)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- ONNX Runtime Web para execução local de Piper e Supertonic -->
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.all.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+    ::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.35);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(148, 163, 184, 0.6);
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col selection:bg-indigo-500 selection:text-white">
+  <!-- Notificações Toast (Sem alert/confirm/prompt) -->
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-md w-full px-4 sm:px-0 pointer-events-none"></div>
+
+  <!-- Cabeçalho -->
+  <header class="border-b border-slate-800/80 bg-slate-900/85 backdrop-blur-md sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 via-purple-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-indigo-500/20 shrink-0">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">Estúdio TTS Português</h1>
+            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">ONNX Local • WebGPU &amp; WASM</span>
+          </div>
+          <p class="text-xs text-slate-400">Kokoro, Piper, Supertonic, Serviços Neurais e Web Speech direto no navegador</p>
+        </div>
+      </div>
+
+      <!-- Indicadores de Hardware e Controles de Backend -->
+      <div class="flex items-center gap-2 flex-wrap">
+        <div id="hwBadge" class="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-xl bg-slate-800/90 border border-slate-700 text-slate-300">
+          <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+          Detectando WebGPU / WASM...
+        </div>
+
+        <select id="backendSelect" aria-label="Backend ONNX" class="text-xs px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 focus:outline-none focus:border-indigo-500 cursor-pointer">
+          <option value="auto">Backend: Automático (WebGPU → WASM)</option>
+          <option value="webgpu">Backend: WebGPU (GPU)</option>
+          <option value="wasm">Backend: WebAssembly (CPU)</option>
+        </select>
+
+        <button id="openModelManagerBtn" type="button" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition flex items-center gap-1.5 shadow-md shadow-indigo-600/20 cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
+          </svg>
+          Modelos ONNX &amp; Cache
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Barra de Progresso Global de Download / Carregamento ONNX -->
+  <div id="globalProgressBar" class="hidden border-b border-indigo-500/30 bg-slate-900/95 px-4 sm:px-8 py-2.5">
+    <div class="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div class="flex items-center gap-2 text-xs">
+        <span class="w-2 h-2 rounded-full bg-cyan-400 animate-ping"></span>
+        <span id="progressTaskLabel" class="font-semibold text-cyan-300">Baixando modelo ONNX...</span>
+        <span id="progressFileLabel" class="text-slate-400 font-mono truncate max-w-xs sm:max-w-md"></span>
+      </div>
+      <div class="flex items-center gap-3 w-full sm:w-72">
+        <div class="flex-1 h-2 rounded-full bg-slate-800 overflow-hidden">
+          <div id="progressFill" class="h-full bg-gradient-to-r from-indigo-500 to-cyan-400 transition-all duration-200" style="width: 0%"></div>
+        </div>
+        <span id="progressPercent" class="text-xs font-mono text-slate-300 w-24 text-right">0%</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Conteúdo Principal -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <!-- Coluna Esquerda: Seleção de Motor e Vozes PT -->
+    <aside class="lg:col-span-5 flex flex-col gap-5">
+      <!-- 1. Seleção de Motor -->
+      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">1. Motor / Arquitetura TTS</h2>
+          <span id="activeRuntimeTag" class="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 text-cyan-300 border border-slate-700">ONNX Ready</span>
+        </div>
+        <div id="engineTabs" class="grid grid-cols-2 gap-2"></div>
+      </div>
+
+      <!-- 2. Catálogo de Vozes da Arquitetura -->
+      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl flex-1 flex flex-col">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h2 id="voiceCatalogTitle" class="text-xs font-semibold uppercase tracking-wider text-slate-300">2. Vozes em Português</h2>
+            <p id="voiceCatalogSubtitle" class="text-xs text-slate-400 mt-0.5">Selecione a voz desejada</p>
+          </div>
+          <span id="voiceCatalogCount" class="text-xs font-medium px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">0 vozes</span>
+        </div>
+
+        <!-- Filtro rápido para Supertonic (M1-M5 / F1-F5) -->
+        <div id="supertonicFilterRow" class="hidden items-center gap-1.5 mb-3">
+          <button type="button" data-st-group="ALL" class="st-group-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-indigo-600 text-white cursor-pointer">Todas (10)</button>
+          <button type="button" data-st-group="M" class="st-group-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer">Masculinas (M1–M5)</button>
+          <button type="button" data-st-group="F" class="st-group-btn px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700 cursor-pointer">Femininas (F1–F5)</button>
+        </div>
+
+        <div id="voicesList" class="space-y-2 max-h-[430px] overflow-y-auto pr-1"></div>
+
+        <!-- Card de Status do Modelo ONNX da Voz Selecionada -->
+        <div id="modelStatusCard" class="mt-4 p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-white" id="modelCardTitle">Status do Modelo Local</span>
+            <span id="modelStateBadge" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">Não baixado</span>
+          </div>
+          <p id="modelCardDesc" class="text-xs text-slate-400 leading-relaxed">
+            Selecione uma voz para carregar o modelo ONNX correspondente ou sintetizar diretamente.
+          </p>
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            <button id="preloadModelBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 transition flex items-center gap-1.5 cursor-pointer">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+              </svg>
+              Baixar / Carregar Modelo ONNX
+            </button>
+            <button id="quickUploadOnnxBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer">
+              Abrir .onnx local
+            </button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Coluna Direita: Estúdio de Síntese, Visualizador, Player, Métricas e Console Técnico -->
+    <section class="lg:col-span-7 flex flex-col gap-5">
+      <!-- Painel Principal do Estúdio -->
+      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-xl space-y-5">
+        <!-- Voz Ativa & Osciloscópio Web Audio -->
+        <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-800">
+          <div class="flex items-center gap-3">
+            <div id="selectedAvatar" class="w-11 h-11 rounded-2xl bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center text-indigo-300 font-bold text-sm shrink-0">
+              PT
+            </div>
+            <div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <h3 id="selectedVoiceTitle" class="text-base font-bold text-white">Selecione uma voz</h3>
+                <span id="selectedVoiceTag" class="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 text-cyan-300 border border-slate-700">ONNX</span>
+              </div>
+              <p id="selectedVoiceSubtitle" class="text-xs text-slate-400">Pronto para síntese local no navegador</p>
+            </div>
+          </div>
+
+          <!-- Visualizador de Forma de Onda (AnalyserNode) -->
+          <div class="flex items-center gap-3 bg-slate-950/90 border border-slate-800 rounded-xl px-3.5 py-2">
+            <canvas id="waveformCanvas" class="w-32 h-9 block"></canvas>
+            <div class="text-right">
+              <div id="synthStatusText" class="text-xs font-semibold text-emerald-400">Pronto</div>
+              <div id="rtfMetricText" class="text-[10px] font-mono text-slate-400">RTF: --</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Editor de Texto com Exemplos em Português -->
+        <div class="space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label for="textInput" class="text-xs font-semibold uppercase tracking-wider text-slate-300">3. Texto em Português</label>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <button type="button" data-preset="noticia" class="preset-btn text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition cursor-pointer">Notícia</button>
+              <button type="button" data-preset="narracao" class="preset-btn text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition cursor-pointer">Narração Literária</button>
+              <button type="button" data-preset="tecnico" class="preset-btn text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition cursor-pointer">Diálogo Técnico</button>
+              <button type="button" data-preset="travalingua" class="preset-btn text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition cursor-pointer">Trava-línguas</button>
+            </div>
+          </div>
+
+          <textarea id="textInput" rows="4" class="w-full rounded-2xl bg-slate-950/90 border border-slate-700/80 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 p-4 text-sm sm:text-base text-white placeholder-slate-500 leading-relaxed resize-y" placeholder="Digite ou cole seu texto em português aqui...">A inteligência artificial rodando localmente no navegador permite sintetizar vozes naturais em português com privacidade total, baixa latência e aceleração por WebGPU e WebAssembly.</textarea>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+            <span id="textStatsLabel">0 caracteres • 0 palavras • 0 sentenças</span>
+            <div class="flex items-center gap-4">
+              <label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-300">
+                <input id="sentenceStreamToggle" type="checkbox" checked class="rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-indigo-500" />
+                <span>Streaming frase a frase</span>
+              </label>
+              <button id="clearTextBtn" type="button" class="hover:text-slate-200 underline underline-offset-2 cursor-pointer">Limpar</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Controles de Parâmetros de Áudio & Quantização ONNX -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 bg-slate-950/70 border border-slate-800/90 rounded-2xl p-4">
+          <div class="space-y-1.5">
+            <div class="flex justify-between text-xs">
+              <label for="speedSlider" class="font-medium text-slate-300">Velocidade</label>
+              <span id="speedVal" class="font-mono text-indigo-300 font-semibold">1.00x</span>
+            </div>
+            <input id="speedSlider" type="range" min="0.5" max="2.0" step="0.05" value="1.0" class="w-full accent-indigo-500 cursor-pointer" />
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex justify-between text-xs">
+              <label for="pitchSlider" class="font-medium text-slate-300">Tom (Pitch)</label>
+              <span id="pitchVal" class="font-mono text-indigo-300 font-semibold">1.00</span>
+            </div>
+            <input id="pitchSlider" type="range" min="0.6" max="1.6" step="0.05" value="1.0" class="w-full accent-indigo-500 cursor-pointer" />
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex justify-between text-xs">
+              <label for="volumeSlider" class="font-medium text-slate-300">Volume</label>
+              <span id="volumeVal" class="font-mono text-indigo-300 font-semibold">100%</span>
+            </div>
+            <input id="volumeSlider" type="range" min="0" max="1" step="0.05" value="1.0" class="w-full accent-indigo-500 cursor-pointer" />
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex justify-between text-xs">
+              <label for="quantSelect" class="font-medium text-slate-300">Quantização / Passos</label>
+              <span class="font-mono text-cyan-300 text-[10px]">ONNX</span>
+            </div>
+            <select id="quantSelect" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-indigo-500 cursor-pointer">
+              <option value="q8">q8 (Leve / Rápido)</option>
+              <option value="fp16">fp16 (WebGPU)</option>
+              <option value="fp32">fp32 (Alta precisão)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Botões de Ação Principal -->
+        <div class="flex flex-wrap items-center gap-2.5">
+          <button id="speakBtn" type="button" class="flex-1 min-w-[160px] px-5 py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white font-semibold text-sm shadow-lg shadow-indigo-600/25 transition flex items-center justify-center gap-2 cursor-pointer">
+            <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M8 5v14l11-7z" />
+            </svg>
+            Sintetizar &amp; Reproduzir
+          </button>
+
+          <button id="pauseResumeBtn" type="button" disabled class="px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:pointer-events-none text-slate-200 font-medium text-sm border border-slate-700 transition flex items-center gap-2 cursor-pointer">
+            <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
+            </svg>
+            <span id="pauseResumeLabel">Pausar</span>
+          </button>
+
+          <button id="stopAllBtn" type="button" class="px-4 py-3 rounded-xl bg-slate-800 hover:bg-rose-950/70 hover:border-rose-700/60 hover:text-rose-200 text-slate-200 font-medium text-sm border border-slate-700 transition flex items-center gap-2 cursor-pointer">
+            <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M6 6h12v12H6z" />
+            </svg>
+            Parar
+          </button>
+
+          <button id="downloadWavBtn" type="button" class="px-4 py-3 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 font-semibold text-sm border border-emerald-500/40 transition flex items-center gap-2 cursor-pointer">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+            Baixar WAV
+          </button>
+        </div>
+
+        <!-- Player Integrado do Áudio Gerado -->
+        <div id="audioOutputCard" class="hidden p-3.5 rounded-2xl bg-slate-950/95 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="text-xs space-y-0.5">
+            <div id="audioOutputTitle" class="font-semibold text-emerald-300">Áudio PCM / WAV Gerado</div>
+            <div id="audioOutputMeta" class="text-slate-400 font-mono text-[11px]">22050 Hz • Mono • 16-bit PCM</div>
+          </div>
+          <audio id="audioPlayer" controls class="h-9 w-full sm:w-72"></audio>
+        </div>
+      </div>
+
+      <!-- Console Técnico ONNX & Log de Execução em Tempo Real -->
+      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl flex flex-col gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Console Técnico ONNX / WebGPU / WASM</h3>
+          </div>
+          <div class="flex items-center gap-3 text-xs">
+            <span id="cacheSummaryText" class="text-slate-400 font-mono text-[11px]">Cache: verificando...</span>
+            <button id="clearLogsBtn" type="button" class="text-slate-400 hover:text-slate-200 cursor-pointer">Limpar log</button>
+          </div>
+        </div>
+        <div id="techConsole" class="bg-slate-950 border border-slate-800/90 rounded-xl p-3 h-44 overflow-y-auto font-mono text-[11px] leading-relaxed space-y-1 text-slate-300"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal Gerenciador de Modelos ONNX, Repositórios Hugging Face, Upload Local & Cache -->
+  <div id="modelManagerModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+        <div>
+          <h2 class="text-base font-bold text-white">Gerenciador de Modelos ONNX, Cache Local &amp; Endpoints</h2>
+          <p class="text-xs text-slate-400">Baixe modelos do Hugging Face para cache persistente (Cache API / IndexedDB) ou carregue arquivos .onnx do seu disco.</p>
+        </div>
+        <button id="closeModelManagerBtn" type="button" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="p-5 overflow-y-auto space-y-5 text-xs">
+        <!-- Upload Local Direto (.onnx + .json) -->
+        <div class="p-4 rounded-2xl bg-slate-950/90 border border-indigo-500/30 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-semibold text-indigo-300">Carregar Modelo ONNX Local do Disco (Sem Internet)</h3>
+              <p class="text-slate-400">Selecione o arquivo <code class="text-slate-200">.onnx</code> (e opcionalmente o <code class="text-slate-200">.onnx.json</code> de configuração/fonemas) para executar imediatamente.</p>
+            </div>
+            <select id="localUploadTargetEngine" class="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 cursor-pointer">
+              <option value="piper">Destino: Piper TTS (VITS ONNX)</option>
+              <option value="supertonic">Destino: Supertonic ONNX</option>
+              <option value="kokoro">Destino: Kokoro ONNX</option>
+            </select>
+          </div>
+          <div class="flex flex-wrap items-center gap-3">
+            <label class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold cursor-pointer transition">
+              Escolher arquivos (.onnx / .json)
+              <input id="localModelFilesInput" type="file" multiple accept=".onnx,.json,.bin" class="hidden" />
+            </label>
+            <span id="localUploadedFilesStatus" class="text-slate-400 font-mono">Nenhum arquivo local carregado nesta sessão.</span>
+          </div>
+        </div>
+
+        <!-- Lista de Modelos ONNX Pré-configurados -->
+        <div class="space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-semibold text-white">Modelos ONNX Suportados &amp; Cache Persistente</h3>
+            <button id="clearAllCacheBtn" type="button" class="px-3 py-1.5 rounded-xl bg-rose-950/80 hover:bg-rose-900 text-rose-200 border border-rose-700/50 font-medium cursor-pointer">
+              Limpar Todo o Cache ONNX
+            </button>
+          </div>
+
+          <div id="modelsRegistryList" class="space-y-2.5"></div>
+        </div>
+
+        <!-- Configuração Opcional de Streaming HTTP para Serviços Neurais -->
+        <div class="p-4 rounded-2xl bg-slate-950/90 border border-slate-800 space-y-3">
+          <h3 class="text-sm font-semibold text-purple-300">Endpoint Opcional para Serviços Neurais (Streaming / OpenAI-compatible)</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input id="neuralUrlInput" type="url" placeholder="https://seu-endpoint-tts.exemplo/v1/audio/speech" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-purple-500" />
+            <input id="neuralKeyInput" type="password" placeholder="Bearer Token / API Key (opcional)" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white placeholder-slate-500 focus:outline-none focus:border-purple-500" />
+          </div>
+        </div>
+      </div>
+
+      <div class="px-5 py-3.5 border-t border-slate-800 bg-slate-950/80 flex items-center justify-between">
+        <span class="text-[11px] text-slate-400">Os arquivos baixados ficam salvos no Cache Storage do navegador entre sessões.</span>
+        <button id="saveModalSettingsBtn" type="button" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold cursor-pointer">
+          Salvar &amp; Fechar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Script Principal (ESM + ONNX Runtime Web + Transformers.js + Web Audio) -->
+  <script type="module">
+    /**
+     * ============================================================================
+     * ESTÚDIO TTS PORTUGUÊS — MOTOR LOCAL ONNX (WEBGPU & WEBASSEMBLY)
+     * ============================================================================
+     */
+
+    // Suprime apenas o aviso informativo interno do C++ ONNX Runtime sobre particionamento híbrido WebGPU/CPU
+    const _origConsoleError = console.error.bind(console);
+    const _origConsoleWarn = console.warn.bind(console);
+    const isBenignOrtNodeWarning = (args) =>
+      args.some(a => typeof a === 'string' && (
+        a.includes('VerifyEachNodeIsAssignedToAnEp') ||
+        a.includes('Failed to run JSEP kernel')
+      ));
+    console.error = (...args) => { if (!isBenignOrtNodeWarning(args)) _origConsoleError(...args); };
+    console.warn = (...args) => { if (!isBenignOrtNodeWarning(args)) _origConsoleWarn(...args); };
+
+    const CACHE_NAME = 'estudio-tts-pt-onnx-v1';
+
+    // Registro oficial de modelos ONNX suportados
+    const ONNX_MODELS_REGISTRY = [
+      {
+        id: 'kokoro-82m',
+        engine: 'kokoro',
+        title: 'Kokoro-82M v1.0 ONNX (Multilíngue / PT)',
+        repo: 'onnx-community/Kokoro-82M-v1.0-ONNX',
+        sizeLabel: '~92 MB (q8) / ~326 MB (fp32)',
+        sampleRate: 24000,
+        onnxUrl: 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model_quantized.onnx',
+        configUrl: 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/config.json'
+      },
+      {
+        id: 'piper-faber',
+        engine: 'piper',
+        voiceId: 'piper-faber',
+        title: 'Piper VITS — pt_BR-faber-medium',
+        repo: 'rhasspy/piper-voices',
+        sizeLabel: '~63 MB (.onnx + .json)',
+        sampleRate: 22050,
+        onnxUrl: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx',
+        configUrl: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx.json'
+      },
+      {
+        id: 'piper-cadu',
+        engine: 'piper',
+        voiceId: 'piper-cadu',
+        title: 'Piper VITS — pt_BR-cadu-medium',
+        repo: 'rhasspy/piper-voices',
+        sizeLabel: '~63 MB (.onnx + .json)',
+        sampleRate: 22050,
+        onnxUrl: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/cadu/medium/pt_BR-cadu-medium.onnx',
+        configUrl: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/cadu/medium/pt_BR-cadu-medium.onnx.json'
+      },
+      {
+        id: 'piper-jeff',
+        engine: 'piper',
+        voiceId: 'piper-jeff',
+        title: 'Piper VITS — pt_BR-jeff-medium',
+        repo: 'rhasspy/piper-voices',
+        sizeLabel: '~63 MB (.onnx + .json)',
+        sampleRate: 22050,
+        onnxUrl: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/jeff/medium/pt_BR-jeff-medium.onnx',
+        configUrl: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/jeff/medium/pt_BR-jeff-medium.onnx.json'
+      },
+      {
+        id: 'piper-edresson',
+        engine: 'piper',
+        voiceId: 'piper-edresson',
+        title: 'Piper VITS — pt_BR-edresson-low',
+        repo: 'rhasspy/piper-voices',
+        sizeLabel: '~61 MB (.onnx + .json)',
+        sampleRate: 16000,
+        onnxUrl: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/edresson/low/pt_BR-edresson-low.onnx',
+        configUrl: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/edresson/low/pt_BR-edresson-low.onnx.json'
+      },
+      {
+        id: 'piper-dii',
+        engine: 'piper',
+        voiceId: 'piper-dii',
+        title: 'Piper VITS — dii_pt-BR (Feminina)',
+        repo: 'OpenVoiceOS/pipertts_pt-BR_dii',
+        sizeLabel: '~63.5 MB (.onnx + .json)',
+        sampleRate: 22050,
+        onnxUrl: 'https://huggingface.co/OpenVoiceOS/pipertts_pt-BR_dii/resolve/main/dii_pt-BR.onnx',
+        configUrl: 'https://huggingface.co/OpenVoiceOS/pipertts_pt-BR_dii/resolve/main/dii_pt-BR.onnx.json'
+      },
+      {
+        id: 'supertonic-onnx',
+        engine: 'supertonic',
+        title: 'Supertonic-3 ONNX (Multilíngue PT • M1–M5 & F1–F5)',
+        repo: 'open-world-group/Supertonic-3-ONNX',
+        sizeLabel: '~200 MB (fp16) / ~398 MB (fp32)',
+        sampleRate: 44100,
+        onnxUrl: 'https://huggingface.co/open-world-group/Supertonic-3-ONNX/resolve/main/onnx/text_encoder.onnx',
+        configUrl: 'https://huggingface.co/open-world-group/Supertonic-3-ONNX/resolve/main/config.json'
+      }
+    ];
+
+    // Arquiteturas de Motor na UI
+    const ENGINES = [
+      { id: 'kokoro', name: 'Kokoro TTS', tag: 'ONNX WebGPU/WASM', desc: 'Alex (pm_alex), Dora (pf_dora), Santa (pm_santa)' },
+      { id: 'piper', name: 'Piper TTS', tag: 'ONNX VITS Local', desc: 'Faber, Cadu, Jeff, Edresson e Dii (pt-BR)' },
+      { id: 'supertonic', name: 'Supertonic', tag: 'ONNX M1–M5 / F1–F5', desc: '10 presets de timbre masculino e feminino' },
+      { id: 'neural', name: 'Serviços Neurais', tag: 'Web Speech / Stream', desc: 'Antônio, Daniel, Duarte, Francisca, Maria, Raquel, Thalita, Voz Google, Voz Siri' }
+    ];
+
+    // Catálogo Completo das Vozes em Português
+    const VOICE_CATALOG = {
+      kokoro: [
+        { id: 'kokoro-alex', speakerCode: 'pm_alex', modelId: 'kokoro-82m', name: 'Alex', lang: 'pt-BR / pt', gender: 'Masculina', comingSoon: true, detail: 'Kokoro-82M ONNX • Speaker pm_alex (Suporte PT-BR: Em Breve)' },
+        { id: 'kokoro-dora', speakerCode: 'pf_dora', modelId: 'kokoro-82m', name: 'Dora', lang: 'pt-BR / pt', gender: 'Feminina', comingSoon: true, detail: 'Kokoro-82M ONNX • Speaker pf_dora (Suporte PT-BR: Em Breve)' },
+        { id: 'kokoro-santa', speakerCode: 'pm_santa', modelId: 'kokoro-82m', name: 'Santa', lang: 'pt-BR / pt', gender: 'Masculina', comingSoon: true, detail: 'Kokoro-82M ONNX • Speaker pm_santa (Suporte PT-BR: Em Breve)' }
+      ],
+      piper: [
+        { id: 'piper-faber', speakerCode: 'pt_BR-faber-medium', modelId: 'piper-faber', name: 'Faber', lang: 'pt-BR', gender: 'Masculina', detail: 'Piper VITS ONNX • pt_BR-faber-medium (22.05 kHz)' },
+        { id: 'piper-cadu', speakerCode: 'pt_BR-cadu-medium', modelId: 'piper-cadu', name: 'Cadu', lang: 'pt-BR', gender: 'Masculina', detail: 'Piper VITS ONNX • pt_BR-cadu-medium (22.05 kHz)' },
+        { id: 'piper-jeff', speakerCode: 'pt_BR-jeff-medium', modelId: 'piper-jeff', name: 'Jeff', lang: 'pt-BR', gender: 'Masculina', detail: 'Piper VITS ONNX • pt_BR-jeff-medium (22.05 kHz)' },
+        { id: 'piper-edresson', speakerCode: 'pt_BR-edresson-low', modelId: 'piper-edresson', name: 'Edresson', lang: 'pt-BR', gender: 'Masculina', detail: 'Piper VITS ONNX • pt_BR-edresson-low (16 kHz)' },
+        { id: 'piper-dii', speakerCode: 'dii_pt-BR', modelId: 'piper-dii', name: 'Dii', lang: 'pt-BR', gender: 'Feminina', detail: 'Piper VITS ONNX • OpenVoiceOS/pipertts_pt-BR_dii (22.05 kHz)' }
+      ],
+      supertonic: [
+        ...['M1', 'M2', 'M3', 'M4', 'M5'].map((id, i) => ({
+          id: `supertonic-${id}`,
+          speakerCode: id,
+          speakerIndex: i,
+          group: 'M',
+          modelId: 'supertonic-onnx',
+          name: id,
+          lang: 'pt-BR',
+          gender: 'Masculina',
+          detail: `Supertonic ONNX • Timbre Masculino ${id} (${i + 1}/5)`
+        })),
+        ...['F1', 'F2', 'F3', 'F4', 'F5'].map((id, i) => ({
+          id: `supertonic-${id}`,
+          speakerCode: id,
+          speakerIndex: i + 5,
+          group: 'F',
+          modelId: 'supertonic-onnx',
+          name: id,
+          lang: 'pt-BR',
+          gender: 'Feminina',
+          detail: `Supertonic ONNX • Timbre Feminino ${id} (${i + 1}/5)`
+        }))
+      ],
+      neural: [
+        { id: 'neural-antonio', speakerCode: 'pt-BR-AntonioNeural', name: 'Antônio', lang: 'pt-BR', gender: 'Masculina', detail: 'Serviço Neural / Web Speech • Português (Brasil)' },
+        { id: 'neural-daniel', speakerCode: 'pt-BR-Daniel', name: 'Daniel', lang: 'pt-BR', gender: 'Masculina', detail: 'Serviço Neural / Web Speech • Português (Brasil)' },
+        { id: 'neural-duarte', speakerCode: 'pt-PT-DuarteNeural', name: 'Duarte', lang: 'pt-PT', gender: 'Masculina', detail: 'Serviço Neural / Web Speech • Português (Portugal)' },
+        { id: 'neural-francisca', speakerCode: 'pt-BR-FranciscaNeural', name: 'Francisca', lang: 'pt-BR', gender: 'Feminina', detail: 'Serviço Neural / Web Speech • Português (Brasil)' },
+        { id: 'neural-maria', speakerCode: 'pt-BR-Maria', name: 'Maria', lang: 'pt-BR', gender: 'Feminina', detail: 'Serviço Neural / Web Speech • Português (Brasil)' },
+        { id: 'neural-raquel', speakerCode: 'pt-PT-RaquelNeural', name: 'Raquel', lang: 'pt-PT', gender: 'Feminina', detail: 'Serviço Neural / Web Speech • Português (Portugal)' },
+        { id: 'neural-thalita', speakerCode: 'pt-BR-ThalitaNeural', name: 'Thalita', lang: 'pt-BR', gender: 'Feminina', detail: 'Serviço Neural / Web Speech • Português (Brasil)' },
+        { id: 'neural-google', speakerCode: 'Google português do Brasil', name: 'Voz Google', lang: 'pt-BR', gender: 'Feminina / Padrão', detail: 'Google TTS / Web Speech API Nativa do Navegador' },
+        { id: 'neural-siri', speakerCode: 'Siri / Luciana (Apple)', name: 'Voz Siri', lang: 'pt-BR', gender: 'Feminina / Apple', detail: 'Apple Siri / Luciana / Joana • Web Speech API (Safari / macOS / iOS)' }
+      ]
+    };
+
+    const TEXT_PRESETS = {
+      noticia: 'Boletim tecnológico: novos modelos neurais compactos em formato ONNX permitem executar síntese de fala em português diretamente no navegador, utilizando WebGPU e WebAssembly sem enviar dados para servidores externos.',
+      narracao: 'Naquela tarde silenciosa de outono, o vento soprava suave entre as araucárias enquanto o trem cruzava a serra gaúcha, levando histórias e memórias de uma estação para outra.',
+      tecnico: 'A arquitetura VITS combina inferência variacional com vocoder HiFi-GAN, convertendo sequências de fonemas IPA em ondas sonoras de vinte e dois mil e cinquenta hertz com fator de tempo real inferior a zero vírgula dois.',
+      travalingua: 'O rato roeu a roupa do rei de Roma, a rainha raivosa rasgou o resto e depois resolveu remendar tudo rapidamente antes do jantar.'
+    };
+
+    // Estado global da aplicação
+    const state = {
+      activeEngine: 'piper',
+      selectedVoiceId: 'piper-faber',
+      supertonicGroup: 'ALL',
+      hasWebGPU: false,
+      hasWasmSimd: true,
+      loadedSessions: new Map(), // modelId -> { type, session, config, sampleRate, pipeline, tts }
+      localUploadedFiles: new Map(), // engine -> { onnxBuffer, onnxName, configJson, configName }
+      cachedUrls: new Set(),
+      isSynthesizing: false,
+      isPaused: false,
+      abortRequested: false,
+      lastWavBlob: null,
+      lastWavFilename: 'tts-portugues.wav',
+      audioCtx: null,
+      analyser: null,
+      mediaSourceNode: null,
+      animFrameId: null,
+      neuralEndpointUrl: localStorage.getItem('tts_pt_neural_url') || '',
+      neuralApiKey: localStorage.getItem('tts_pt_neural_key') || ''
+    };
+
+    // Referências de DOM
+    const $ = (id) => document.getElementById(id);
+
+    // =========================================================================
+    // UTILITÁRIOS DE UI, LOG TÉCNICO E NOTIFICAÇÕES TOAST
+    // =========================================================================
+    function showToast(message, type = 'info') {
+      const container = $('toastContainer');
+      if (!container) return;
+      const styles = {
+        info: 'bg-slate-900/95 border-indigo-500/50 text-slate-100',
+        success: 'bg-emerald-950/95 border-emerald-500/50 text-emerald-100',
+        warning: 'bg-amber-950/95 border-amber-500/50 text-amber-100',
+        error: 'bg-rose-950/95 border-rose-500/50 text-rose-100'
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-xl text-xs leading-relaxed backdrop-blur-md transition-all duration-300 ${styles[type] || styles.info}`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(6px)';
+        setTimeout(() => el.remove(), 300);
+      }, 4500);
+    }
+
+    function logTech(message, level = 'info') {
+      const consoleEl = $('techConsole');
+      if (!consoleEl) return;
+      const now = new Date();
+      const ts = now.toTimeString().split(' ')[0];
+      const colors = {
+        info: 'text-slate-300',
+        success: 'text-emerald-400',
+        warn: 'text-amber-300',
+        error: 'text-rose-400',
+        accent: 'text-cyan-300'
+      };
+      const line = document.createElement('div');
+      line.className = colors[level] || colors.info;
+      line.textContent = `[${ts}] ${message}`;
+      consoleEl.appendChild(line);
+      consoleEl.scrollTop = consoleEl.scrollHeight;
+    }
+
+    function setGlobalProgress(visible, taskLabel = '', fileLabel = '', percent = 0) {
+      const bar = $('globalProgressBar');
+      if (!bar) return;
+      if (!visible) {
+        bar.classList.add('hidden');
+        return;
+      }
+      bar.classList.remove('hidden');
+      $('progressTaskLabel').textContent = taskLabel;
+      $('progressFileLabel').textContent = fileLabel;
+      const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+      $('progressFill').style.width = `${clamped}%`;
+      $('progressPercent').textContent = `${clamped}%`;
+    }
+
+    function formatBytes(bytes) {
+      if (!bytes || bytes <= 0) return '0 MB';
+      const mb = bytes / (1024 * 1024);
+      return mb >= 1 ? `${mb.toFixed(1)} MB` : `${(bytes / 1024).toFixed(0)} KB`;
+    }
+
+    // =========================================================================
+    // DETECÇÃO DE HARDWARE (WEBGPU / WASM) E CONFIGURAÇÃO ORT
+    // =========================================================================
+    async function detectHardwareCapabilities() {
+      try {
+        if (typeof ort !== 'undefined' && ort.env) {
+          ort.env.logLevel = 'error';
+          if (ort.env.wasm) {
+            ort.env.wasm.numThreads = Math.min(4, navigator.hardwareConcurrency || 2);
+            ort.env.wasm.simd = true;
+          }
+        }
+      } catch (e) {
+        logTech(`Aviso ao configurar ort.env: ${e.message}`, 'warn');
+      }
+
+      if ('gpu' in navigator && navigator.gpu) {
+        try {
+          const adapter = await navigator.gpu.requestAdapter();
+          if (adapter) {
+            state.hasWebGPU = true;
+          }
+        } catch {
+          state.hasWebGPU = false;
+        }
+      }
+
+      const hwBadge = $('hwBadge');
+      if (state.hasWebGPU) {
+        hwBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span> WebGPU + WASM SIMD Ativos`;
+        logTech('Hardware detectado: WebGPU disponível e WebAssembly SIMD habilitado.', 'success');
+      } else {
+        hwBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-cyan-400"></span> WebAssembly SIMD Ativo (CPU)`;
+        logTech('Hardware detectado: WebGPU indisponível neste navegador; usando WebAssembly SIMD.', 'info');
+      }
+    }
+
+    function resolveExecutionProviders(engine = 'piper') {
+      const selected = $('backendSelect')?.value || 'auto';
+      if (selected === 'webgpu') {
+        return state.hasWebGPU ? ['webgpu', 'wasm'] : ['wasm'];
+      }
+      if (selected === 'wasm') {
+        return ['wasm'];
+      }
+      // No modo automático, modelos VITS (Piper) usam WASM SIMD para estabilidade em convoluções 1D dinâmicas
+      if (engine === 'piper') {
+        return ['wasm'];
+      }
+      return state.hasWebGPU ? ['webgpu', 'wasm'] : ['wasm'];
+    }
+
+    // =========================================================================
+    // CACHE PERSISTENTE (CACHE API) E DOWNLOAD COM PROGRESSO
+    // =========================================================================
+    async function refreshCacheSummary() {
+      try {
+        if (!('caches' in window)) {
+          $('cacheSummaryText').textContent = 'Cache API indisponível';
+          return;
+        }
+        const cache = await caches.open(CACHE_NAME);
+        const keys = await cache.keys();
+        state.cachedUrls = new Set(keys.map(req => req.url));
+        $('cacheSummaryText').textContent = `Cache ONNX: ${keys.length} arquivo(s) salvo(s)`;
+      } catch {
+        $('cacheSummaryText').textContent = 'Cache: modo memória';
+      }
+    }
+
+    async function fetchWithCacheAndProgress(url, label = 'Arquivo ONNX', asJson = false) {
+      let cache = null;
+      if ('caches' in window) {
+        try {
+          cache = await caches.open(CACHE_NAME);
+          const cachedResp = await cache.match(url);
+          if (cachedResp) {
+            logTech(`Carregado do cache local: ${label}`, 'accent');
+            return asJson ? await cachedResp.json() : await cachedResp.arrayBuffer();
+          }
+        } catch {
+          cache = null;
+        }
+      }
+
+      logTech(`Baixando: ${url}`, 'info');
+      setGlobalProgress(true, `Baixando ${label}...`, url.split('/').pop() || label, 5);
+
+      const response = await fetch(url);
+      if (!response.ok) {
+        setGlobalProgress(false);
+        throw new Error(`Falha HTTP ${response.status} ao baixar ${url.split('/').pop() || label}`);
+      }
+
+      const contentLength = Number(response.headers.get('content-length') || 0);
+      if (!response.body || !contentLength) {
+        const buf = await response.arrayBuffer();
+        if (cache) {
+          try {
+            await cache.put(url, new Response(buf.slice(0), { headers: { 'Content-Type': asJson ? 'application/json' : 'application/octet-stream' } }));
+            await refreshCacheSummary();
+          } catch {}
+        }
+        setGlobalProgress(false);
+        return asJson ? JSON.parse(new TextDecoder().decode(buf)) : buf;
+      }
+
+      const reader = response.body.getReader();
+      const chunks = [];
+      let received = 0;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        received += value.length;
+        const pct = Math.min(99, (received / contentLength) * 100);
+        setGlobalProgress(true, `Baixando ${label} (${formatBytes(received)} / ${formatBytes(contentLength)})`, url.split('/').pop() || '', pct);
+      }
+
+      const fullBuffer = new Uint8Array(received);
+      let offset = 0;
+      for (const chunk of chunks) {
+        fullBuffer.set(chunk, offset);
+        offset += chunk.length;
+      }
+
+      if (cache) {
+        try {
+          await cache.put(url, new Response(fullBuffer.buffer.slice(0), {
+            headers: { 'Content-Type': asJson ? 'application/json' : 'application/octet-stream' }
+          }));
+          await refreshCacheSummary();
+        } catch {}
+      }
+
+      setGlobalProgress(false);
+      return asJson ? JSON.parse(new TextDecoder().decode(fullBuffer)) : fullBuffer.buffer;
+    }
+
+    // =========================================================================
+    // FONEMIZAÇÃO PORTUGUÊS (eSpeak-NG WASM + FALLBACK G2P PT-BR)
+    // =========================================================================
+    let espeakInstance = null;
+    let espeakInitAttempted = false;
+
+    async function ensureEspeakPhonemizer() {
+      if (espeakInstance) return espeakInstance;
+      if (espeakInitAttempted) return null;
+      espeakInitAttempted = true;
+      try {
+        const mod = await import('https://cdn.jsdelivr.net/npm/espeak-phonemizer@0.2.0/+esm');
+        const initFn = mod.initialize || mod.default?.initialize;
+        const setVoiceFn = mod.setVoice || mod.default?.setVoice;
+        const getPhonemesFn = mod.getPhonemes || mod.default?.getPhonemes;
+        if (initFn && setVoiceFn && getPhonemesFn) {
+          await initFn();
+          await setVoiceFn('pt-br');
+          espeakInstance = { setVoice: setVoiceFn, getPhonemes: getPhonemesFn };
+          logTech('Fonemizador eSpeak-NG WASM (pt-br) inicializado com sucesso.', 'success');
+        }
+      } catch (err) {
+        logTech(`eSpeak WASM indisponível (${err.message}); utilizando conversor fonético PT-BR embutido.`, 'warn');
+      }
+      return espeakInstance;
+    }
+
+    function fallbackPortugueseToIpa(text) {
+      let s = text.toLowerCase().trim();
+      s = s
+        .replace(/nh/g, 'ɲ')
+        .replace(/lh/g, 'ʎ')
+        .replace(/ch/g, 'ʃ')
+        .replace(/rr/g, 'ʁ')
+        .replace(/ss/g, 's')
+        .replace(/qu([eiéíê])/g, 'k$1')
+        .replace(/gu([eiéíê])/g, 'g$1')
+        .replace(/ç/g, 's')
+        .replace(/c([eiéíê])/g, 's$1')
+        .replace(/c/g, 'k')
+        .replace(/g([eiéíê])/g, 'ʒ$1')
+        .replace(/j/g, 'ʒ')
+        .replace(/x/g, 'ʃ')
+        .replace(/z$/g, 's')
+        .replace(/([aeiouáéíóúâêôãõ])s([aeiouáéíóúâêôãõ])/g, '$1z$2')
+        .replace(/ã/g, 'ɐ̃')
+        .replace(/õ/g, 'õ')
+        .replace(/á/g, 'a')
+        .replace(/é/g, 'ɛ')
+        .replace(/ê/g, 'e')
+        .replace(/í/g, 'i')
+        .replace(/ó/g, 'ɔ')
+        .replace(/ô/g, 'o')
+        .replace(/ú/g, 'u')
+        .replace(/r/g, 'ɾ');
+      return s;
+    }
+
+    async function textToPiperInputIds(text, config) {
+      const phonemeMap = config?.phoneme_id_map || {};
+      const bosIds = phonemeMap['^'] || [1];
+      const eosIds = phonemeMap['$'] || [2];
+      const padIds = phonemeMap['_'] || [0];
+
+      let ipaString = '';
+      const espeak = await ensureEspeakPhonemizer();
+      if (espeak) {
+        try {
+          const chunks = espeak.getPhonemes(text);
+          if (Array.isArray(chunks)) {
+            ipaString = chunks.map(c => `${c.phonemes || ''}${c.terminator || ''}`).join(' ');
+          } else if (typeof chunks === 'string') {
+            ipaString = chunks;
+          }
+        } catch {
+          ipaString = '';
+        }
+      }
+
+      if (!ipaString) {
+        ipaString = fallbackPortugueseToIpa(text);
+      }
+
+      const ids = [...bosIds];
+      for (const ch of Array.from(ipaString)) {
+        const mapped = phonemeMap[ch];
+        if (Array.isArray(mapped) && mapped.length > 0) {
+          ids.push(...mapped);
+          ids.push(...padIds);
+        }
+      }
+      ids.push(...eosIds);
+      return BigInt64Array.from(ids.map(n => BigInt(n)));
+    }
+
+    // =========================================================================
+    // CARREGAMENTO DE SESSÕES ONNX (KOKORO, PIPER VITS, SUPERTONIC)
+    // =========================================================================
+    async function loadOnnxModelSession(modelMeta) {
+      if (state.loadedSessions.has(modelMeta.id)) {
+        return state.loadedSessions.get(modelMeta.id);
+      }
+
+      // 1. Kokoro TTS (em português ainda marcado como Em Breve no pacote oficial)
+      if (modelMeta.engine === 'kokoro') {
+        const mod = await import('https://esm.sh/kokoro-js@1.2.1');
+        if (mod.env?.backends?.onnx) {
+          mod.env.backends.onnx.logLevel = 'error';
+        }
+        const dtype = $('quantSelect')?.value === 'fp32' ? 'fp32' : 'q8';
+        const device = state.hasWebGPU && ($('backendSelect')?.value !== 'wasm') ? 'webgpu' : 'wasm';
+        setGlobalProgress(true, 'Carregando Kokoro-82M ONNX...', modelMeta.repo, 40);
+        try {
+          const tts = await mod.KokoroTTS.from_pretrained(modelMeta.repo, { dtype, device });
+          const bundle = { type: 'kokoro', tts, sampleRate: 24000 };
+          state.loadedSessions.set(modelMeta.id, bundle);
+          setGlobalProgress(false);
+          return bundle;
+        } finally {
+          setGlobalProgress(false);
+        }
+      }
+
+      // 2. Supertonic-3 ONNX (Transformers.js v4)
+      if (modelMeta.engine === 'supertonic') {
+        let tfMod;
+        try {
+          tfMod = await import('https://esm.sh/@huggingface/transformers@4.0.0-next.6');
+        } catch {
+          tfMod = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.0.0-next.6/+esm');
+        }
+        if (tfMod.env?.backends?.onnx) {
+          tfMod.env.backends.onnx.logLevel = 'error';
+        }
+        const useWebGPU = state.hasWebGPU && ($('backendSelect')?.value !== 'wasm');
+        const device = useWebGPU ? 'webgpu' : 'wasm';
+        const dtype = useWebGPU
+          ? 'fp16'
+          : { text_encoder: 'fp32', latent_denoiser: 'q8', voice_decoder: 'fp32' };
+
+        setGlobalProgress(true, 'Inicializando Supertonic-3 ONNX...', modelMeta.repo, 25);
+        try {
+          const synthesizer = await tfMod.pipeline('text-to-speech', modelMeta.repo, {
+            device,
+            dtype,
+            progress_callback: (p) => {
+              if (p && typeof p.progress === 'number') {
+                setGlobalProgress(true, 'Baixando Supertonic-3 ONNX...', p.file || modelMeta.repo, p.progress);
+              }
+            }
+          });
+          const bundle = { type: 'supertonic', pipeline: synthesizer, sampleRate: 44100 };
+          state.loadedSessions.set(modelMeta.id, bundle);
+          setGlobalProgress(false);
+          logTech(`Supertonic-3 ONNX pronto em ${device.toUpperCase()} (44.1 kHz).`, 'success');
+          return bundle;
+        } finally {
+          setGlobalProgress(false);
+        }
+      }
+
+      // 3. Piper VITS ONNX (Arquivo local do disco ou download Hugging Face + Cache API)
+      const localUpload = state.localUploadedFiles.get('piper');
+      let modelBuffer;
+      let configJson;
+
+      if (localUpload && localUpload.onnxBuffer) {
+        logTech(`Usando modelo Piper local carregado do disco: ${localUpload.onnxName}`, 'accent');
+        modelBuffer = localUpload.onnxBuffer;
+        configJson = localUpload.configJson || { audio: { sample_rate: modelMeta.sampleRate || 22050 }, phoneme_id_map: {} };
+      } else {
+        configJson = await fetchWithCacheAndProgress(modelMeta.configUrl, `${modelMeta.title} (Config JSON)`, true);
+        modelBuffer = await fetchWithCacheAndProgress(modelMeta.onnxUrl, `${modelMeta.title} (Modelo ONNX)`, false);
+      }
+
+      const providers = resolveExecutionProviders('piper');
+      logTech(`Criando InferenceSession ONNX (${providers.join(' -> ')})...`, 'info');
+
+      const session = await ort.InferenceSession.create(modelBuffer, {
+        executionProviders: providers,
+        graphOptimizationLevel: 'all',
+        logSeverityLevel: 3
+      });
+
+      const sampleRate = configJson?.audio?.sample_rate || modelMeta.sampleRate || 22050;
+      const bundle = {
+        type: 'piper',
+        session,
+        config: configJson,
+        sampleRate,
+        modelBuffer
+      };
+      state.loadedSessions.set(modelMeta.id, bundle);
+      logTech(`Sessão Piper ONNX pronta (${sampleRate} Hz).`, 'success');
+      return bundle;
+    }
+
+    // =========================================================================
+    // SÍNTESE DE ÁUDIO POR MOTOR (PIPER, SUPERTONIC, KOKORO, WEB SPEECH)
+    // =========================================================================
+    function normalizePcmFloat32(floatArray) {
+      let peak = 0;
+      for (let i = 0; i < floatArray.length; i++) {
+        const abs = Math.abs(floatArray[i]);
+        if (abs > peak) peak = abs;
+      }
+      if (peak > 0.98) {
+        const scale = 0.95 / peak;
+        for (let i = 0; i < floatArray.length; i++) {
+          floatArray[i] *= scale;
+        }
+      }
+      return floatArray;
+    }
+
+    async function synthesizeWithPiper(voice, text) {
+      const modelMeta = ONNX_MODELS_REGISTRY.find(m => m.id === voice.modelId);
+      const bundle = await loadOnnxModelSession(modelMeta);
+      const speed = parseFloat($('speedSlider').value) || 1.0;
+
+      const inputIds = await textToPiperInputIds(text, bundle.config);
+      const inputTensor = new ort.Tensor('int64', inputIds, [1, inputIds.length]);
+      const lengthsTensor = new ort.Tensor('int64', BigInt64Array.from([BigInt(inputIds.length)]), [1]);
+
+      const noiseScale = bundle.config?.inference?.noise_scale ?? 0.667;
+      const lengthScale = (bundle.config?.inference?.length_scale ?? 1.0) / speed;
+      const noiseW = bundle.config?.inference?.noise_w ?? 0.8;
+
+      const scalesTensor = new ort.Tensor('float32', Float32Array.from([noiseScale, lengthScale, noiseW]), [3]);
+
+      const feeds = {
+        input: inputTensor,
+        input_lengths: lengthsTensor,
+        scales: scalesTensor
+      };
+
+      if (bundle.session.inputNames.includes('sid')) {
+        feeds.sid = new ort.Tensor('int64', BigInt64Array.from([0n]), [1]);
+      }
+
+      let results;
+      try {
+        results = await bundle.session.run(feeds);
+      } catch (err) {
+        if (String(err.message || err).includes('JSEP')) {
+          logTech('Fallback automático de WebGPU para WASM nesta sessão Piper...', 'warn');
+          bundle.session = await ort.InferenceSession.create(bundle.modelBuffer, {
+            executionProviders: ['wasm'],
+            logSeverityLevel: 3
+          });
+          results = await bundle.session.run(feeds);
+        } else {
+          throw err;
+        }
+      }
+
+      const outputName = bundle.session.outputNames[0];
+      const rawData = results[outputName].data;
+      const pcm = normalizePcmFloat32(new Float32Array(rawData));
+      return { pcm, sampleRate: bundle.sampleRate };
+    }
+
+    async function synthesizeWithSupertonic(voice, text) {
+      const modelMeta = ONNX_MODELS_REGISTRY.find(m => m.id === 'supertonic-onnx');
+      const bundle = await loadOnnxModelSession(modelMeta);
+      const speed = parseFloat($('speedSlider').value) || 1.0;
+
+      const speakerUrl = `https://huggingface.co/open-world-group/Supertonic-3-ONNX/resolve/main/voices/${voice.speakerCode}.bin`;
+      const formattedText = `<pt>${text}</pt>`;
+
+      const out = await bundle.pipeline(formattedText, {
+        speaker_embeddings: speakerUrl,
+        num_inference_steps: 5,
+        speed
+      });
+
+      const pcm = normalizePcmFloat32(new Float32Array(out.audio));
+      return { pcm, sampleRate: out.sampling_rate || 44100 };
+    }
+
+    async function synthesizeWithKokoro(voice, text) {
+      const modelMeta = ONNX_MODELS_REGISTRY.find(m => m.id === 'kokoro-82m');
+      const bundle = await loadOnnxModelSession(modelMeta);
+      const speed = parseFloat($('speedSlider').value) || 1.0;
+
+      const audio = await bundle.tts.generate(text, {
+        voice: voice.speakerCode,
+        speed
+      });
+      const pcm = normalizePcmFloat32(new Float32Array(audio.audio));
+      return { pcm, sampleRate: audio.sampling_rate || 24000 };
+    }
+
+    function speakWithWebSpeech(voice, text) {
+      return new Promise((resolve, reject) => {
+        if (!('speechSynthesis' in window)) {
+          reject(new Error('Web Speech API não é suportada neste navegador.'));
+          return;
+        }
+
+        window.speechSynthesis.cancel();
+        const allVoices = window.speechSynthesis.getVoices();
+        const ptVoices = allVoices.filter(v => /^pt/i.test(v.lang));
+        let matchedVoice = null;
+
+        if (voice.id === 'neural-google') {
+          matchedVoice = ptVoices.find(v => /google/i.test(v.name) && /pt-br/i.test(v.lang))
+            || ptVoices.find(v => /google/i.test(v.name))
+            || null;
+          if (!matchedVoice) {
+            logTech(`Voz Google não encontrada neste navegador. Vozes PT disponíveis: ${ptVoices.map(v => v.name).join(', ') || 'nenhuma'}.`, 'warn');
+            showToast('Voz Google disponível apenas no Google Chrome. Usando voz PT padrão do navegador.', 'warning');
+            matchedVoice = ptVoices.find(v => !/antonio|antônio/i.test(v.name)) || ptVoices[0] || null;
+          }
+        } else if (voice.id === 'neural-siri') {
+          matchedVoice = ptVoices.find(v => /siri|luciana|joana|felipe|catarina/i.test(v.name) || /apple/i.test(v.voiceURI || ''))
+            || null;
+          if (!matchedVoice) {
+            logTech(`Voz Siri (Luciana/Joana/Apple) não encontrada neste navegador/SO. Vozes PT disponíveis: ${ptVoices.map(v => v.name).join(', ') || 'nenhuma'}.`, 'warn');
+            showToast('Voz Siri (Luciana/Joana) disponível nativamente no Safari (macOS/iOS). Usando voz PT alternativa.', 'warning');
+            matchedVoice = ptVoices.find(v => !/antonio|antônio/i.test(v.name)) || ptVoices[0] || null;
+          }
+        } else {
+          const normalizeName = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+          const target = normalizeName(voice.name);
+          matchedVoice = ptVoices.find(v => normalizeName(v.name).includes(target))
+            || ptVoices.find(v => v.lang.toLowerCase() === voice.lang.toLowerCase())
+            || ptVoices[0]
+            || null;
+        }
+
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = voice.lang || 'pt-BR';
+        if (matchedVoice) {
+          utter.voice = matchedVoice;
+          logTech(`Web Speech utilizando voz do sistema: "${matchedVoice.name}" (${matchedVoice.lang})`, 'accent');
+        }
+        utter.rate = parseFloat($('speedSlider').value) || 1.0;
+        utter.pitch = parseFloat($('pitchSlider').value) || 1.0;
+        utter.volume = parseFloat($('volumeSlider').value) ?? 1.0;
+
+        utter.onend = () => resolve();
+        utter.onerror = (ev) => {
+          if (ev.error === 'interrupted' || ev.error === 'canceled') {
+            resolve();
+          } else {
+            reject(new Error(`Web Speech erro: ${ev.error}`));
+          }
+        };
+
+        window.speechSynthesis.speak(utter);
+      });
+    }
+
+    // =========================================================================
+    // CODIFICAÇÃO WAV PCM 16-BIT, REPRODUÇÃO WEB AUDIO E OSCILOSCÓPIO
+    // =========================================================================
+    function encodeFloat32ToWavBlob(samples, sampleRate) {
+      const numChannels = 1;
+      const bytesPerSample = 2;
+      const blockAlign = numChannels * bytesPerSample;
+      const byteRate = sampleRate * blockAlign;
+      const dataSize = samples.length * bytesPerSample;
+      const buffer = new ArrayBuffer(44 + dataSize);
+      const view = new DataView(buffer);
+
+      const writeStr = (offset, str) => {
+        for (let i = 0; i < str.length; i++) {
+          view.setUint8(offset + i, str.charCodeAt(i));
+        }
+      };
+
+      writeStr(0, 'RIFF');
+      view.setUint32(4, 36 + dataSize, true);
+      writeStr(8, 'WAVE');
+      writeStr(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, numChannels, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, byteRate, true);
+      view.setUint16(32, blockAlign, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, 'data');
+      view.setUint32(40, dataSize, true);
+
+      let offset = 44;
+      for (let i = 0; i < samples.length; i++, offset += 2) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      }
+
+      return new Blob([buffer], { type: 'audio/wav' });
+    }
+
+    function concatFloat32Arrays(arrays) {
+      const totalLen = arrays.reduce((acc, a) => acc + a.length, 0);
+      const out = new Float32Array(totalLen);
+      let offset = 0;
+      for (const arr of arrays) {
+        out.set(arr, offset);
+        offset += arr.length;
+      }
+      return out;
+    }
+
+    function setupWaveformVisualizer() {
+      const canvas = $('waveformCanvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = canvas.clientWidth * dpr;
+      canvas.height = canvas.clientHeight * dpr;
+
+      const draw = () => {
+        state.animFrameId = requestAnimationFrame(draw);
+        const w = canvas.width;
+        const h = canvas.height;
+        ctx.clearRect(0, 0, w, h);
+
+        ctx.lineWidth = 2 * dpr;
+        ctx.strokeStyle = '#38bdf8';
+        ctx.beginPath();
+
+        if (state.analyser) {
+          const bufferLength = state.analyser.frequencyBinCount;
+          const dataArray = new Uint8Array(bufferLength);
+          state.analyser.getByteTimeDomainData(dataArray);
+          const sliceWidth = w / bufferLength;
+          let x = 0;
+          for (let i = 0; i < bufferLength; i++) {
+            const v = dataArray[i] / 128.0;
+            const y = (v * h) / 2;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+            x += sliceWidth;
+          }
+        } else {
+          ctx.moveTo(0, h / 2);
+          ctx.lineTo(w, h / 2);
+        }
+        ctx.stroke();
+      };
+      draw();
+    }
+
+    function connectPlayerToAnalyser() {
+      const player = $('audioPlayer');
+      if (!player || state.mediaSourceNode) return;
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        state.audioCtx = new AudioCtx();
+        state.analyser = state.audioCtx.createAnalyser();
+        state.analyser.fftSize = 256;
+        state.mediaSourceNode = state.audioCtx.createMediaElementSource(player);
+        state.mediaSourceNode.connect(state.analyser);
+        state.analyser.connect(state.audioCtx.destination);
+      } catch (e) {
+        logTech(`Aviso Web Audio Analyser: ${e.message}`, 'warn');
+      }
+    }
+
+    async function playWavBlob(wavBlob, filename, metaText) {
+      state.lastWavBlob = wavBlob;
+      state.lastWavFilename = filename;
+
+      const url = URL.createObjectURL(wavBlob);
+      const player = $('audioPlayer');
+      const card = $('audioOutputCard');
+
+      card.classList.remove('hidden');
+      $('audioOutputTitle').textContent = `Áudio Gerado: ${filename}`;
+      $('audioOutputMeta').textContent = metaText;
+
+      connectPlayerToAnalyser();
+      if (state.audioCtx && state.audioCtx.state === 'suspended') {
+        await state.audioCtx.resume();
+      }
+
+      player.volume = parseFloat($('volumeSlider').value) ?? 1.0;
+      player.src = url;
+      await player.play();
+    }
+
+    // =========================================================================
+    // ORQUESTRAÇÃO DE SÍNTESE (STREAMING FRASE A FRASE OU BLOCO ÚNICO)
+    // =========================================================================
+    function splitSentences(text) {
+      const clean = text.trim();
+      if (!clean) return [];
+      const parts = clean.match(/[^.!?]+[.!?]*/g) || [clean];
+      return parts.map(s => s.trim()).filter(Boolean);
+    }
+
+    function getActiveVoice() {
+      const list = VOICE_CATALOG[state.activeEngine] || [];
+      return list.find(v => v.id === state.selectedVoiceId) || list[0];
+    }
+
+    async function handleSynthesize() {
+      const rawText = $('textInput').value.trim();
+      if (!rawText) {
+        showToast('Digite algum texto em português antes de sintetizar.', 'warning');
+        return;
+      }
+
+      const voice = getActiveVoice();
+      if (!voice) return;
+
+      // Tratamento explícito para Kokoro PT-BR (Em Breve)
+      if (voice.comingSoon) {
+        $('synthStatusText').textContent = 'Em Breve';
+        $('synthStatusText').className = 'text-xs font-semibold text-amber-400';
+        logTech(`Kokoro (${voice.name} / ${voice.speakerCode}): Em Breve — o build atual do Kokoro-82M ONNX ainda não disponibiliza vozes em português.`, 'warn');
+        showToast(`Kokoro (${voice.name}): Em Breve — o pacote Kokoro-82M atual ainda não inclui vozes em português.`, 'warning');
+        return;
+      }
+
+      state.isSynthesizing = true;
+      state.abortRequested = false;
+      $('speakBtn').disabled = true;
+      $('pauseResumeBtn').disabled = false;
+      $('synthStatusText').textContent = 'Sintetizando...';
+      $('synthStatusText').className = 'text-xs font-semibold text-cyan-400 animate-pulse';
+
+      const t0 = performance.now();
+
+      try {
+        if (state.activeEngine === 'neural') {
+          logTech(`Iniciando síntese neural / Web Speech com ${voice.name}...`, 'info');
+          await speakWithWebSpeech(voice, rawText);
+          const elapsed = ((performance.now() - t0) / 1000).toFixed(2);
+          $('synthStatusText').textContent = 'Concluído';
+          $('synthStatusText').className = 'text-xs font-semibold text-emerald-400';
+          $('rtfMetricText').textContent = `Tempo: ${elapsed}s`;
+          return;
+        }
+
+        const useStream = $('sentenceStreamToggle').checked;
+        const chunks = useStream ? splitSentences(rawText) : [rawText];
+        const pcmSegments = [];
+        let sampleRate = 22050;
+
+        for (let i = 0; i < chunks.length; i++) {
+          if (state.abortRequested) break;
+          const sentence = chunks[i];
+          logTech(`[${i + 1}/${chunks.length}] Sintetizando com ${voice.name} (${state.activeEngine.toUpperCase()})...`, 'info');
+
+          let res;
+          if (state.activeEngine === 'piper') {
+            res = await synthesizeWithPiper(voice, sentence);
+          } else if (state.activeEngine === 'supertonic') {
+            res = await synthesizeWithSupertonic(voice, sentence);
+          } else if (state.activeEngine === 'kokoro') {
+            res = await synthesizeWithKokoro(voice, sentence);
+          }
+
+          if (res && res.pcm) {
+            pcmSegments.push(res.pcm);
+            sampleRate = res.sampleRate;
+          }
+        }
+
+        if (!state.abortRequested && pcmSegments.length > 0) {
+          const fullPcm = concatFloat32Arrays(pcmSegments);
+          const audioDurationSec = fullPcm.length / sampleRate;
+          const computeSec = (performance.now() - t0) / 1000;
+          const rtf = audioDurationSec > 0 ? (computeSec / audioDurationSec).toFixed(2) : '--';
+
+          const wavBlob = encodeFloat32ToWavBlob(fullPcm, sampleRate);
+          const filename = `${voice.speakerCode}.wav`;
+          await playWavBlob(wavBlob, filename, `${sampleRate} Hz • ${audioDurationSec.toFixed(1)}s • Mono 16-bit PCM`);
+
+          $('synthStatusText').textContent = 'Reproduzindo';
+          $('synthStatusText').className = 'text-xs font-semibold text-emerald-400';
+          $('rtfMetricText').textContent = `RTF: ${rtf}x`;
+          logTech(`Síntese concluída (${audioDurationSec.toFixed(2)}s de áudio em ${computeSec.toFixed(2)}s • RTF ${rtf}x).`, 'success');
+        }
+      } catch (err) {
+        const msg = String(err?.message || err);
+        if (/Voice ".*" not found/i.test(msg)) {
+          $('synthStatusText').textContent = 'Em Breve';
+          $('synthStatusText').className = 'text-xs font-semibold text-amber-400';
+          logTech('Kokoro PT-BR: Em Breve — speaker em português ausente no modelo.', 'warn');
+          showToast('Em Breve — o modelo Kokoro atual ainda não inclui vozes em português.', 'warning');
+        } else {
+          $('synthStatusText').textContent = 'Erro';
+          $('synthStatusText').className = 'text-xs font-semibold text-rose-400';
+          logTech(`Erro ao carregar/executar ONNX remoto (${msg}). Use o botão "Abrir .onnx local" ou verifique a rede.`, 'error');
+          showToast(`Erro na síntese: ${msg}`, 'error');
+        }
+      } finally {
+        state.isSynthesizing = false;
+        $('speakBtn').disabled = false;
+      }
+    }
+
+    // =========================================================================
+    // RENDERIZAÇÃO DA INTERFACE (MOTORES, VOZES, MODAL DE MODELOS)
+    // =========================================================================
+    function renderEngineTabs() {
+      const container = $('engineTabs');
+      container.innerHTML = '';
+      ENGINES.forEach(eng => {
+        const active = eng.id === state.activeEngine;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `text-left p-3 rounded-xl border transition cursor-pointer ${
+          active
+            ? 'bg-indigo-600/20 border-indigo-500 text-white shadow-md shadow-indigo-500/10'
+            : 'bg-slate-950/80 border-slate-800 hover:border-slate-700 text-slate-300'
+        }`;
+        btn.innerHTML = `
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-xs font-bold">${eng.name}</span>
+            <span class="text-[10px] font-mono px-1.5 py-0.5 rounded ${active ? 'bg-indigo-500/30 text-indigo-200' : 'bg-slate-800 text-slate-400'}">${eng.tag}</span>
+          </div>
+          <p class="text-[11px] text-slate-400 mt-1 line-clamp-1">${eng.desc}</p>
+        `;
+        btn.addEventListener('click', () => {
+          state.activeEngine = eng.id;
+          const firstVoice = (VOICE_CATALOG[eng.id] || [])[0];
+          if (firstVoice) state.selectedVoiceId = firstVoice.id;
+          renderAll();
+        });
+        container.appendChild(btn);
+      });
+    }
+
+    function renderVoicesList() {
+      const listEl = $('voicesList');
+      const filterRow = $('supertonicFilterRow');
+      let voices = VOICE_CATALOG[state.activeEngine] || [];
+
+      if (state.activeEngine === 'supertonic') {
+        filterRow.classList.remove('hidden');
+        filterRow.classList.add('flex');
+        if (state.supertonicGroup !== 'ALL') {
+          voices = voices.filter(v => v.group === state.supertonicGroup);
+        }
+      } else {
+        filterRow.classList.add('hidden');
+        filterRow.classList.remove('flex');
+      }
+
+      $('voiceCatalogCount').textContent = `${voices.length} voz(es)`;
+      listEl.innerHTML = '';
+
+      voices.forEach(v => {
+        const selected = v.id === state.selectedVoiceId;
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = `w-full text-left p-3 rounded-xl border transition flex items-center justify-between gap-3 cursor-pointer ${
+          selected
+            ? 'bg-indigo-600/20 border-indigo-500 text-white'
+            : 'bg-slate-950/70 border-slate-800/90 hover:border-slate-700 text-slate-200'
+        }`;
+
+        const badgeHtml = v.comingSoon
+          ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">Em Breve</span>`
+          : `<span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">${v.lang}</span>`;
+
+        card.innerHTML = `
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="text-sm font-semibold truncate">${v.name}</span>
+              <span class="text-[11px] text-slate-400">• ${v.gender}</span>
+            </div>
+            <p class="text-[11px] text-slate-400 truncate mt-0.5">${v.detail}</p>
+          </div>
+          <div class="shrink-0">${badgeHtml}</div>
+        `;
+
+        card.addEventListener('click', () => {
+          state.selectedVoiceId = v.id;
+          renderVoicesList();
+          updateSelectedVoiceHeader();
+        });
+        listEl.appendChild(card);
+      });
+    }
+
+    function updateSelectedVoiceHeader() {
+      const voice = getActiveVoice();
+      if (!voice) return;
+
+      $('selectedAvatar').textContent = voice.name.slice(0, 2).toUpperCase();
+      $('selectedVoiceTitle').textContent = voice.name;
+      $('selectedVoiceTag').textContent = voice.speakerCode;
+      $('selectedVoiceSubtitle').textContent = voice.detail;
+
+      const statusCard = $('modelStatusCard');
+      const stateBadge = $('modelStateBadge');
+      const cardDesc = $('modelCardDesc');
+      const preloadBtn = $('preloadModelBtn');
+
+      if (state.activeEngine === 'neural') {
+        statusCard.classList.add('hidden');
+        return;
+      }
+      statusCard.classList.remove('hidden');
+
+      if (voice.comingSoon) {
+        stateBadge.textContent = 'Em Breve';
+        stateBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40';
+        cardDesc.textContent = 'O build atual do Kokoro-82M ONNX ainda não disponibiliza os checkpoints de voz em português (pm_alex, pf_dora, pm_santa).';
+        preloadBtn.disabled = true;
+        preloadBtn.classList.add('opacity-50', 'pointer-events-none');
+        return;
+      }
+
+      preloadBtn.disabled = false;
+      preloadBtn.classList.remove('opacity-50', 'pointer-events-none');
+
+      const modelMeta = ONNX_MODELS_REGISTRY.find(m => m.id === voice.modelId);
+      const isLoadedInMem = modelMeta && state.loadedSessions.has(modelMeta.id);
+      const isCached = modelMeta && state.cachedUrls.has(modelMeta.onnxUrl);
+
+      if (isLoadedInMem) {
+        stateBadge.textContent = 'Carregado na RAM/GPU';
+        stateBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+      } else if (isCached) {
+        stateBadge.textContent = 'Salvo no Cache Local';
+        stateBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40';
+      } else {
+        stateBadge.textContent = 'Pronto para Baixar';
+        stateBadge.className = 'text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700';
+      }
+
+      cardDesc.textContent = modelMeta
+        ? `Repositório: ${modelMeta.repo} • Tamanho estimado: ${modelMeta.sizeLabel}. O download ocorre automaticamente na primeira síntese ou pelo botão abaixo.`
+        : 'Modelo ONNX local pronto para execução.';
+    }
+
+    function renderModelsRegistryModal() {
+      const container = $('modelsRegistryList');
+      if (!container) return;
+      container.innerHTML = '';
+
+      ONNX_MODELS_REGISTRY.forEach(m => {
+        const isCached = state.cachedUrls.has(m.onnxUrl);
+        const isLoaded = state.loadedSessions.has(m.id);
+        const row = document.createElement('div');
+        row.className = 'p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-wrap items-center justify-between gap-3';
+        row.innerHTML = `
+          <div>
+            <div class="font-semibold text-slate-100">${m.title}</div>
+            <div class="text-[11px] text-slate-400 font-mono">${m.repo} • ${m.sizeLabel}</div>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="text-[11px] px-2 py-0.5 rounded-full ${
+              isLoaded
+                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                : isCached
+                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                : 'bg-slate-800 text-slate-400'
+            }">${isLoaded ? 'Em memória' : isCached ? 'Em cache' : 'Remoto'}</span>
+            <button type="button" data-preload-id="${m.id}" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold cursor-pointer">
+              Baixar / Carregar
+            </button>
+          </div>
+        `;
+        row.querySelector('button').addEventListener('click', async () => {
+          try {
+            await loadOnnxModelSession(m);
+            await refreshCacheSummary();
+            renderModelsRegistryModal();
+            updateSelectedVoiceHeader();
+            showToast(`Modelo "${m.title}" carregado com sucesso!`, 'success');
+          } catch (err) {
+            showToast(`Erro ao carregar ${m.title}: ${err.message}`, 'error');
+            logTech(`Erro ao baixar ${m.title}: ${err.message}`, 'error');
+          }
+        });
+        container.appendChild(row);
+      });
+    }
+
+    function updateTextStats() {
+      const text = $('textInput').value;
+      const chars = text.length;
+      const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+      const sentences = splitSentences(text).length;
+      $('textStatsLabel').textContent = `${chars} caracteres • ${words} palavras • ${sentences} sentença(s)`;
+    }
+
+    function renderAll() {
+      renderEngineTabs();
+      renderVoicesList();
+      updateSelectedVoiceHeader();
+      updateTextStats();
+    }
+
+    // =========================================================================
+    // INICIALIZAÇÃO E EVENT LISTENERS
+    // =========================================================================
+    function bindEvents() {
+      $('textInput').addEventListener('input', updateTextStats);
+
+      $('clearTextBtn').addEventListener('click', () => {
+        $('textInput').value = '';
+        updateTextStats();
+      });
+
+      document.querySelectorAll('.preset-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const key = btn.getAttribute('data-preset');
+          if (TEXT_PRESETS[key]) {
+            $('textInput').value = TEXT_PRESETS[key];
+            updateTextStats();
+          }
+        });
+      });
+
+      document.querySelectorAll('.st-group-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.supertonicGroup = btn.getAttribute('data-st-group') || 'ALL';
+          document.querySelectorAll('.st-group-btn').forEach(b => {
+            const active = b === btn;
+            b.className = `st-group-btn px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer ${
+              active ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+            }`;
+          });
+          renderVoicesList();
+        });
+      });
+
+      $('speedSlider').addEventListener('input', (e) => {
+        $('speedVal').textContent = `${parseFloat(e.target.value).toFixed(2)}x`;
+      });
+      $('pitchSlider').addEventListener('input', (e) => {
+        $('pitchVal').textContent = parseFloat(e.target.value).toFixed(2);
+      });
+      $('volumeSlider').addEventListener('input', (e) => {
+        const vol = parseFloat(e.target.value);
+        $('volumeVal').textContent = `${Math.round(vol * 100)}%`;
+        if ($('audioPlayer')) $('audioPlayer').volume = vol;
+      });
+
+      $('speakBtn').addEventListener('click', handleSynthesize);
+
+      $('pauseResumeBtn').addEventListener('click', () => {
+        const player = $('audioPlayer');
+        if ('speechSynthesis' in window && window.speechSynthesis.speaking) {
+          if (window.speechSynthesis.paused) {
+            window.speechSynthesis.resume();
+            $('pauseResumeLabel').textContent = 'Pausar';
+          } else {
+            window.speechSynthesis.pause();
+            $('pauseResumeLabel').textContent = 'Retomar';
+          }
+          return;
+        }
+        if (player && player.src) {
+          if (player.paused) {
+            player.play();
+            $('pauseResumeLabel').textContent = 'Pausar';
+          } else {
+            player.pause();
+            $('pauseResumeLabel').textContent = 'Retomar';
+          }
+        }
+      });
+
+      $('stopAllBtn').addEventListener('click', () => {
+        state.abortRequested = true;
+        if ('speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+        }
+        const player = $('audioPlayer');
+        if (player) {
+          player.pause();
+          player.currentTime = 0;
+        }
+        $('synthStatusText').textContent = 'Interrompido';
+        $('synthStatusText').className = 'text-xs font-semibold text-slate-400';
+        $('pauseResumeLabel').textContent = 'Pausar';
+      });
+
+      $('downloadWavBtn').addEventListener('click', () => {
+        if (!state.lastWavBlob) {
+          showToast('Sintetize primeiro com Piper ou Supertonic para exportar o arquivo WAV.', 'warning');
+          return;
+        }
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(state.lastWavBlob);
+        a.download = state.lastWavFilename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      });
+
+      $('preloadModelBtn').addEventListener('click', async () => {
+        const voice = getActiveVoice();
+        if (!voice || voice.comingSoon) return;
+        const modelMeta = ONNX_MODELS_REGISTRY.find(m => m.id === voice.modelId);
+        if (!modelMeta) return;
+        try {
+          await loadOnnxModelSession(modelMeta);
+          await refreshCacheSummary();
+          updateSelectedVoiceHeader();
+          showToast(`Modelo ${modelMeta.title} pronto para uso local!`, 'success');
+        } catch (err) {
+          logTech(`Erro ao baixar/carregar modelo ONNX (${err.message}).`, 'error');
+          showToast(`Erro ao baixar modelo: ${err.message}`, 'error');
+        }
+      });
+
+      $('quickUploadOnnxBtn').addEventListener('click', () => {
+        $('localUploadTargetEngine').value = state.activeEngine === 'neural' ? 'piper' : state.activeEngine;
+        renderModelsRegistryModal();
+        $('modelManagerModal').classList.remove('hidden');
+      });
+
+      $('openModelManagerBtn').addEventListener('click', () => {
+        renderModelsRegistryModal();
+        $('neuralUrlInput').value = state.neuralEndpointUrl;
+        $('neuralKeyInput').value = state.neuralApiKey;
+        $('modelManagerModal').classList.remove('hidden');
+      });
+
+      $('closeModelManagerBtn').addEventListener('click', () => {
+        $('modelManagerModal').classList.add('hidden');
+      });
+
+      $('saveModalSettingsBtn').addEventListener('click', () => {
+        state.neuralEndpointUrl = $('neuralUrlInput').value.trim();
+        state.neuralApiKey = $('neuralKeyInput').value.trim();
+        localStorage.setItem('tts_pt_neural_url', state.neuralEndpointUrl);
+        localStorage.setItem('tts_pt_neural_key', state.neuralApiKey);
+        $('modelManagerModal').classList.add('hidden');
+        showToast('Configurações salvas.', 'success');
+      });
+
+      $('localModelFilesInput').addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files || []);
+        if (!files.length) return;
+        const targetEngine = $('localUploadTargetEngine').value;
+        const entry = state.localUploadedFiles.get(targetEngine) || {};
+
+        for (const f of files) {
+          if (f.name.endsWith('.onnx')) {
+            entry.onnxBuffer = await f.arrayBuffer();
+            entry.onnxName = f.name;
+          } else if (f.name.endsWith('.json')) {
+            entry.configJson = JSON.parse(await f.text());
+            entry.configName = f.name;
+          }
+        }
+        state.localUploadedFiles.set(targetEngine, entry);
+        state.loadedSessions.clear();
+        $('localUploadedFilesStatus').textContent = `Carregado (${targetEngine}): ${entry.onnxName || ''} ${entry.configName ? `+ ${entry.configName}` : ''}`;
+        logTech(`Arquivo(s) local(is) prontos para ${targetEngine}: ${entry.onnxName || ''}`, 'success');
+        showToast('Modelo local carregado do disco com sucesso!', 'success');
+      });
+
+      $('clearAllCacheBtn').addEventListener('click', async () => {
+        if ('caches' in window) {
+          await caches.delete(CACHE_NAME);
+        }
+        state.loadedSessions.clear();
+        await refreshCacheSummary();
+        renderModelsRegistryModal();
+        updateSelectedVoiceHeader();
+        showToast('Cache ONNX limpo com sucesso.', 'info');
+      });
+
+      $('clearLogsBtn').addEventListener('click', () => {
+        $('techConsole').innerHTML = '';
+      });
+
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.onvoiceschanged = () => {
+          const count = window.speechSynthesis.getVoices().filter(v => /^pt/i.test(v.lang)).length;
+          if (count > 0) {
+            logTech(`Web Speech API: ${count} voz(es) nativa(s) em português detectada(s).`, 'info');
+          }
+        };
+      }
+    }
+
+    // Boot da aplicação
+    (async function initApp() {
+      bindEvents();
+      renderAll();
+      setupWaveformVisualizer();
+      await detectHardwareCapabilities();
+      await refreshCacheSummary();
+      logTech('Estúdio TTS Português inicializado. Pronto para síntese local ONNX e Web Speech.', 'success');
+    })();
+  </script>
+</body>
+</html>
