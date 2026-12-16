@@ -206,9 +206,9 @@
           <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
             <span id="textStatsLabel">0 caracteres • 0 palavras • 0 sentenças</span>
             <div class="flex items-center gap-4">
-              <label class="inline-flex items-center gap-1.5 cursor-pointer text-slate-300">
-                <input id="sentenceStreamToggle" type="checkbox" checked class="rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-indigo-500" />
-                <span>Streaming frase a frase</span>
+              <label id="neuralRecordWrap" class="hidden inline-flex items-center gap-1.5 text-purple-300 cursor-pointer select-none" title="Captura o áudio da Web Speech API para habilitar o download em WAV">
+                <input id="recordNeuralCheck" type="checkbox" checked class="accent-purple-500 rounded cursor-pointer" />
+                <span>Capturar áudio p/ WAV</span>
               </label>
               <button id="clearTextBtn" type="button" class="hover:text-slate-200 underline underline-offset-2 cursor-pointer">Limpar</button>
             </div>
@@ -243,13 +243,14 @@
 
           <div class="space-y-1.5">
             <div class="flex justify-between text-xs">
-              <label for="quantSelect" class="font-medium text-slate-300">Quantização / Passos</label>
-              <span class="font-mono text-cyan-300 text-[10px]">ONNX</span>
+              <label for="quantSelect" class="font-medium text-slate-300">Quantização / Precisão</label>
+              <span id="quantEngineHint" class="font-mono text-cyan-300 text-[10px]">ONNX</span>
             </div>
             <select id="quantSelect" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-indigo-500 cursor-pointer">
-              <option value="q8">q8 (Leve / Rápido)</option>
-              <option value="fp16">fp16 (WebGPU)</option>
-              <option value="fp32">fp32 (Alta precisão)</option>
+              <option value="auto">Automática (Recomendada)</option>
+              <option value="q8">q8 (Int8 Quantizado)</option>
+              <option value="fp16">fp16 (Meia Precisão)</option>
+              <option value="fp32">fp32 (Precisão Total)</option>
             </select>
           </div>
         </div>
@@ -333,19 +334,22 @@
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 class="text-sm font-semibold text-indigo-300">Carregar Modelo ONNX Local do Disco (Sem Internet)</h3>
-              <p class="text-slate-400">Selecione o arquivo <code class="text-slate-200">.onnx</code> (e opcionalmente o <code class="text-slate-200">.onnx.json</code> de configuração/fonemas) para executar imediatamente.</p>
+              <p class="text-slate-400">Cria uma voz dedicada para o modelo enviado sem substituir as vozes originais. Envie <code class="text-slate-200">.onnx</code> + <code class="text-slate-200">.onnx.json</code> (Piper) ou <code class="text-slate-200">.onnx</code> + <code class="text-slate-200">.bin</code> (Kokoro/Supertonic).</p>
             </div>
             <select id="localUploadTargetEngine" class="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 cursor-pointer">
-              <option value="piper">Destino: Piper TTS (VITS ONNX)</option>
-              <option value="supertonic">Destino: Supertonic ONNX</option>
-              <option value="kokoro">Destino: Kokoro ONNX</option>
+              <option value="piper">Destino: Piper TTS (VITS .onnx + .json)</option>
+              <option value="kokoro">Destino: Kokoro ONNX (.onnx + style .bin)</option>
+              <option value="supertonic">Destino: Supertonic ONNX (.onnx + voice .bin)</option>
             </select>
           </div>
           <div class="flex flex-wrap items-center gap-3">
             <label class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold cursor-pointer transition">
-              Escolher arquivos (.onnx / .json)
+              Escolher arquivos (.onnx / .json / .bin)
               <input id="localModelFilesInput" type="file" multiple accept=".onnx,.json,.bin" class="hidden" />
             </label>
+            <button id="clearLocalUploadBtn" type="button" class="hidden px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 cursor-pointer">
+              Remover arquivo local
+            </button>
             <span id="localUploadedFilesStatus" class="text-slate-400 font-mono">Nenhum arquivo local carregado nesta sessão.</span>
           </div>
         </div>
@@ -401,6 +405,23 @@
     console.warn = (...args) => { if (!isBenignOrtNodeWarning(args)) _origConsoleWarn(...args); };
 
     const CACHE_NAME = 'estudio-tts-pt-onnx-v1';
+
+    // Mapa IPA padrão eSpeak-NG compatível com modelos Piper VITS quando o usuário envia apenas o .onnx sem o .onnx.json
+    const DEFAULT_PIPER_PHONEME_ID_MAP = {
+      '_': [0], '^': [1], '$': [2], ' ': [3], '!': [4], "'": [5], '(': [6], ')': [7], ',': [8], '-': [9],
+      '.': [10], ':': [11], ';': [12], '?': [13], 'a': [14], 'b': [15], 'c': [16], 'd': [17], 'e': [18],
+      'f': [19], 'g': [20], 'h': [21], 'i': [22], 'j': [23], 'k': [24], 'l': [25], 'm': [26], 'n': [27],
+      'o': [28], 'p': [29], 'q': [30], 'r': [31], 's': [32], 't': [33], 'u': [34], 'v': [35], 'w': [36],
+      'x': [37], 'y': [38], 'z': [39], 'æ': [40], 'ç': [41], 'ð': [42], 'ø': [43], 'ħ': [44], 'ŋ': [45],
+      'œ': [46], 'ɐ': [50], 'ɑ': [51], 'ɒ': [52], 'ɓ': [53], 'ɔ': [54], 'ɕ': [55], 'ɖ': [56], 'ɗ': [57],
+      'ɘ': [58], 'ə': [59], 'ɚ': [60], 'ɛ': [61], 'ɜ': [62], 'ɞ': [64], 'ɟ': [65], 'ɠ': [66], 'ɡ': [67],
+      'ɢ': [68], 'ɣ': [69], 'ɤ': [70], 'ɥ': [71], 'ɦ': [72], 'ɧ': [73], 'ɨ': [74], 'ɪ': [76], 'ɫ': [77],
+      'ɬ': [78], 'ɭ': [79], 'ɮ': [80], 'ɯ': [81], 'ɰ': [82], 'ɱ': [83], 'ɲ': [84], 'ɳ': [85], 'ɴ': [86],
+      'ɵ': [87], 'ɶ': [88], 'ɸ': [90], 'ɹ': [91], 'ɺ': [92], 'ɻ': [93], 'ɽ': [94], 'ɾ': [95], 'ʀ': [97],
+      'ʁ': [98], 'ʂ': [99], 'ʃ': [100], 'ʈ': [102], 'ʉ': [103], 'ʊ': [104], 'ʋ': [105], 'ʌ': [106],
+      'ʍ': [107], 'ʎ': [108], 'ʏ': [109], 'ʐ': [110], 'ʑ': [111], 'ʒ': [112], 'ʔ': [114], 'ˈ': [120],
+      'ˌ': [121], 'ː': [122], '̃': [128]
+    };
 
     // Registro oficial de modelos ONNX suportados
     const ONNX_MODELS_REGISTRY = [
@@ -557,11 +578,19 @@
       loadedSessions: new Map(), // modelId -> { type, session, config, sampleRate, pipeline, tts }
       localUploadedFiles: new Map(), // engine -> { onnxBuffer, onnxName, configJson, configName }
       cachedUrls: new Set(),
+      userQuantByEngine: {
+        kokoro: 'q8',
+        piper: 'fp32',
+        supertonic: 'auto',
+        neural: 'auto'
+      },
       isSynthesizing: false,
       isPaused: false,
       abortRequested: false,
+      activeAbortController: null,
       lastWavBlob: null,
       lastWavFilename: 'tts-portugues.wav',
+      activePlayerObjectUrl: null,
       audioCtx: null,
       analyser: null,
       mediaSourceNode: null,
@@ -671,6 +700,49 @@
         hwBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-cyan-400"></span> WebAssembly SIMD Ativo (CPU)`;
         logTech('Hardware detectado: WebGPU indisponível neste navegador; usando WebAssembly SIMD.', 'info');
       }
+      updateQuantizationUi();
+    }
+
+    function updateQuantizationUi() {
+      const quantSelect = $('quantSelect');
+      const hint = $('quantEngineHint');
+      if (!quantSelect || !hint) return;
+
+      const engine = state.activeEngine;
+      const optAuto = quantSelect.querySelector('option[value="auto"]');
+      const optQ8 = quantSelect.querySelector('option[value="q8"]');
+      const optFp16 = quantSelect.querySelector('option[value="fp16"]');
+      const optFp32 = quantSelect.querySelector('option[value="fp32"]');
+
+      if (engine === 'piper') {
+        hint.textContent = 'Piper: fp32 fixo';
+        if (optAuto) optAuto.disabled = true;
+        if (optQ8) optQ8.disabled = true;
+        if (optFp16) optFp16.disabled = true;
+        if (optFp32) optFp32.disabled = false;
+        quantSelect.value = 'fp32';
+      } else if (engine === 'supertonic') {
+        hint.textContent = 'Supertonic: fp16 / q8 / fp32';
+        if (optAuto) optAuto.disabled = false;
+        if (optQ8) optQ8.disabled = false;
+        if (optFp16) optFp16.disabled = false;
+        if (optFp32) optFp32.disabled = false;
+        quantSelect.value = state.userQuantByEngine.supertonic || 'auto';
+      } else if (engine === 'kokoro') {
+        hint.textContent = 'Kokoro: q8 / fp32';
+        if (optAuto) optAuto.disabled = true;
+        if (optQ8) optQ8.disabled = false;
+        if (optFp16) optFp16.disabled = true;
+        if (optFp32) optFp32.disabled = false;
+        quantSelect.value = state.userQuantByEngine.kokoro || 'q8';
+      } else {
+        hint.textContent = 'Nativo OS';
+        if (optAuto) optAuto.disabled = false;
+        if (optQ8) optQ8.disabled = true;
+        if (optFp16) optFp16.disabled = true;
+        if (optFp32) optFp32.disabled = true;
+        quantSelect.value = 'auto';
+      }
     }
 
     function resolveExecutionProviders(engine = 'piper') {
@@ -697,13 +769,49 @@
           $('cacheSummaryText').textContent = 'Cache API indisponível';
           return;
         }
-        const cache = await caches.open(CACHE_NAME);
-        const keys = await cache.keys();
-        state.cachedUrls = new Set(keys.map(req => req.url));
-        $('cacheSummaryText').textContent = `Cache ONNX: ${keys.length} arquivo(s) salvo(s)`;
+        const cacheNames = await caches.keys();
+        let totalFiles = 0;
+        const allUrls = new Set();
+        for (const name of cacheNames) {
+          if (name.includes('onnx') || name.includes('transformers') || name === CACHE_NAME) {
+            const c = await caches.open(name);
+            const keys = await c.keys();
+            totalFiles += keys.length;
+            keys.forEach(req => allUrls.add(req.url));
+          }
+        }
+        state.cachedUrls = allUrls;
+        $('cacheSummaryText').textContent = `Cache ONNX/HF: ${totalFiles} arquivo(s) salvo(s)`;
       } catch {
         $('cacheSummaryText').textContent = 'Cache: modo memória';
       }
+    }
+
+    async function clearAllModelCaches() {
+      let deletedCaches = 0;
+      if ('caches' in window) {
+        const names = await caches.keys();
+        for (const name of names) {
+          if (name.includes('onnx') || name.includes('transformers') || name === CACHE_NAME) {
+            await caches.delete(name);
+            deletedCaches++;
+          }
+        }
+      }
+      if ('indexedDB' in window && typeof indexedDB.databases === 'function') {
+        try {
+          const dbs = await indexedDB.databases();
+          for (const db of dbs) {
+            if (db.name && /transformers|onnx|huggingface/i.test(db.name)) {
+              indexedDB.deleteDatabase(db.name);
+              deletedCaches++;
+            }
+          }
+        } catch {}
+      }
+      state.loadedSessions.clear();
+      state.cachedUrls.clear();
+      return deletedCaches;
     }
 
     async function fetchWithCacheAndProgress(url, label = 'Arquivo ONNX', asJson = false) {
@@ -830,28 +938,37 @@
         .replace(/ó/g, 'ɔ')
         .replace(/ô/g, 'o')
         .replace(/ú/g, 'u')
-        .replace(/r/g, 'ɾ');
+        .replace(/â/g, 'ɐ')
+        .replace(/ê/g, 'e')
+        .replace(/ô/g, 'o')
+        .replace(/([aeiouɐɛɔ])m(?=\s|[.,!?;:]|$)/g, '$1̃')
+        .replace(/([aeiouɐɛɔ])n(?=[bcdfɡjklmnpqrstvwxzʃʒɲʎʁ])/g, '$1̃')
+        .replace(/r(?=\s|[.,!?;:]|$)/g, 'x')
+        .replace(/([aeiouɐɛɔ])r([aeiouɐɛɔ])/g, '$1ɾ$2')
+        .replace(/l(?=\s|[.,!?;:]|$)/g, 'w')
+        .replace(/t([i])/g, 'tʃ$1')
+        .replace(/d([i])/g, 'dʒ$1');
       return s;
     }
 
     async function textToPiperInputIds(text, config) {
-      const phonemeMap = config?.phoneme_id_map || {};
+      const phonemeMap = config?.phoneme_id_map || DEFAULT_PIPER_PHONEME_ID_MAP;
       const bosIds = phonemeMap['^'] || [1];
       const eosIds = phonemeMap['$'] || [2];
       const padIds = phonemeMap['_'] || [0];
 
       let ipaString = '';
-      const espeak = await ensureEspeakPhonemizer();
-      if (espeak) {
+      const phonemizer = await ensureEspeakPhonemizer();
+      if (phonemizer) {
         try {
-          const chunks = espeak.getPhonemes(text);
-          if (Array.isArray(chunks)) {
-            ipaString = chunks.map(c => `${c.phonemes || ''}${c.terminator || ''}`).join(' ');
-          } else if (typeof chunks === 'string') {
-            ipaString = chunks;
+          const segments = phonemizer.getPhonemes(text);
+          if (Array.isArray(segments)) {
+            ipaString = segments.map(seg => `${seg.phonemes || ''}${seg.terminator || ''}`).join(' ').trim();
+          } else if (typeof segments === 'string') {
+            ipaString = segments;
           }
-        } catch {
-          ipaString = '';
+        } catch (err) {
+          logTech(`Fallback fonético ativado: ${err.message}`, 'warn');
         }
       }
 
@@ -863,35 +980,54 @@
       for (const ch of Array.from(ipaString)) {
         const mapped = phonemeMap[ch];
         if (Array.isArray(mapped) && mapped.length > 0) {
-          ids.push(...mapped);
-          ids.push(...padIds);
+          ids.push(...mapped, ...padIds);
         }
       }
       ids.push(...eosIds);
       return BigInt64Array.from(ids.map(n => BigInt(n)));
     }
 
-    // =========================================================================
-    // CARREGAMENTO DE SESSÕES ONNX (KOKORO, PIPER VITS, SUPERTONIC)
-    // =========================================================================
     async function loadOnnxModelSession(modelMeta) {
-      if (state.loadedSessions.has(modelMeta.id)) {
-        return state.loadedSessions.get(modelMeta.id);
+      const selectedQuant = $('quantSelect')?.value || 'auto';
+      const sessionKey = `${modelMeta.id}:${selectedQuant}`;
+      if (state.loadedSessions.has(sessionKey)) {
+        return state.loadedSessions.get(sessionKey);
       }
 
-      // 1. Kokoro TTS (em português ainda marcado como Em Breve no pacote oficial)
+      // 1. Kokoro TTS (em português ainda marcado como Em Breve no pacote oficial, mas suporta .onnx local)
       if (modelMeta.engine === 'kokoro') {
+        const localKokoro = state.localUploadedFiles.get('kokoro');
+        if (modelMeta.isLocalCustom && localKokoro?.onnxBuffer) {
+          const providers = resolveExecutionProviders('kokoro');
+          logTech(`Criando InferenceSession local para Kokoro ONNX (${localKokoro.onnxName}) em ${providers.join(' -> ')}...`, 'info');
+          const session = await ort.InferenceSession.create(localKokoro.onnxBuffer, {
+            executionProviders: providers,
+            graphOptimizationLevel: 'all',
+            logSeverityLevel: 3
+          });
+          const bundle = {
+            type: 'kokoro-local',
+            session,
+            styleBuffer: localKokoro.styleBuffer || null,
+            config: localKokoro.configJson || null,
+            sampleRate: localKokoro.configJson?.sample_rate || 24000
+          };
+          state.loadedSessions.set(sessionKey, bundle);
+          logTech(`Sessão Kokoro ONNX local pronta (${bundle.sampleRate} Hz).`, 'success');
+          return bundle;
+        }
+
         const mod = await import('https://esm.sh/kokoro-js@1.2.1');
         if (mod.env?.backends?.onnx) {
           mod.env.backends.onnx.logLevel = 'error';
         }
-        const dtype = $('quantSelect')?.value === 'fp32' ? 'fp32' : 'q8';
+        const dtype = selectedQuant === 'fp32' ? 'fp32' : 'q8';
         const device = state.hasWebGPU && ($('backendSelect')?.value !== 'wasm') ? 'webgpu' : 'wasm';
-        setGlobalProgress(true, 'Carregando Kokoro-82M ONNX...', modelMeta.repo, 40);
+        setGlobalProgress(true, `Carregando Kokoro-82M ONNX (${dtype})...`, modelMeta.repo, 40);
         try {
           const tts = await mod.KokoroTTS.from_pretrained(modelMeta.repo, { dtype, device });
           const bundle = { type: 'kokoro', tts, sampleRate: 24000 };
-          state.loadedSessions.set(modelMeta.id, bundle);
+          state.loadedSessions.set(sessionKey, bundle);
           setGlobalProgress(false);
           return bundle;
         } finally {
@@ -899,8 +1035,30 @@
         }
       }
 
-      // 2. Supertonic-3 ONNX (Transformers.js v4)
+      // 2. Supertonic-3 ONNX (Transformers.js v4 ou modelo .onnx local enviado)
       if (modelMeta.engine === 'supertonic') {
+        const localSupertonic = state.localUploadedFiles.get('supertonic');
+        if (modelMeta.isLocalCustom && localSupertonic?.onnxBuffer) {
+          const providers = resolveExecutionProviders('supertonic');
+          logTech(`Criando InferenceSession local para Supertonic ONNX (${localSupertonic.onnxName}) em ${providers.join(' -> ')}...`, 'info');
+          const session = await ort.InferenceSession.create(localSupertonic.onnxBuffer, {
+            executionProviders: providers,
+            graphOptimizationLevel: 'all',
+            logSeverityLevel: 3
+          });
+          const bundle = {
+            type: 'supertonic-local',
+            session,
+            extraBuffers: localSupertonic.extraBuffers || new Map(),
+            styleBuffer: localSupertonic.styleBuffer || null,
+            config: localSupertonic.configJson || null,
+            sampleRate: localSupertonic.configJson?.sample_rate || 44100
+          };
+          state.loadedSessions.set(sessionKey, bundle);
+          logTech(`Sessão Supertonic ONNX local pronta (${bundle.sampleRate} Hz, entradas: ${session.inputNames.join(', ')}).`, 'success');
+          return bundle;
+        }
+
         let tfMod;
         try {
           tfMod = await import('https://esm.sh/@huggingface/transformers@4.0.0-next.6');
@@ -912,47 +1070,64 @@
         }
         const useWebGPU = state.hasWebGPU && ($('backendSelect')?.value !== 'wasm');
         const device = useWebGPU ? 'webgpu' : 'wasm';
-        const dtype = useWebGPU
-          ? 'fp16'
-          : { text_encoder: 'fp32', latent_denoiser: 'q8', voice_decoder: 'fp32' };
+        let dtype;
+        if (selectedQuant === 'fp32') {
+          dtype = 'fp32';
+        } else if (selectedQuant === 'fp16') {
+          dtype = 'fp16';
+        } else if (selectedQuant === 'q8') {
+          dtype = { text_encoder: 'fp32', latent_denoiser: 'q8', voice_decoder: 'fp32' };
+        } else {
+          dtype = useWebGPU ? 'fp16' : { text_encoder: 'fp32', latent_denoiser: 'q8', voice_decoder: 'fp32' };
+        }
 
-        setGlobalProgress(true, 'Inicializando Supertonic-3 ONNX...', modelMeta.repo, 25);
+        const dtypeLabel = typeof dtype === 'string' ? dtype : 'q8 (denoiser) + fp32 (vocoder)';
+        setGlobalProgress(true, `Inicializando Supertonic-3 ONNX (${dtypeLabel})...`, modelMeta.repo, 25);
         try {
           const synthesizer = await tfMod.pipeline('text-to-speech', modelMeta.repo, {
             device,
             dtype,
             progress_callback: (p) => {
               if (p && typeof p.progress === 'number') {
-                setGlobalProgress(true, 'Baixando Supertonic-3 ONNX...', p.file || modelMeta.repo, p.progress);
+                setGlobalProgress(true, `Baixando Supertonic-3 ONNX (${dtypeLabel})...`, p.file || modelMeta.repo, p.progress);
               }
             }
           });
           const bundle = { type: 'supertonic', pipeline: synthesizer, sampleRate: 44100 };
-          state.loadedSessions.set(modelMeta.id, bundle);
+          state.loadedSessions.set(sessionKey, bundle);
           setGlobalProgress(false);
-          logTech(`Supertonic-3 ONNX pronto em ${device.toUpperCase()} (44.1 kHz).`, 'success');
+          logTech(`Supertonic-3 ONNX pronto em ${device.toUpperCase()} • precisão ${dtypeLabel} (44.1 kHz).`, 'success');
           return bundle;
         } finally {
           setGlobalProgress(false);
         }
       }
 
-      // 3. Piper VITS ONNX (Arquivo local do disco ou download Hugging Face + Cache API)
-      const localUpload = state.localUploadedFiles.get('piper');
+      // 3. Piper VITS ONNX (Somente usa arquivo local se esta for a voz dedicada local; não sobrescreve as outras vozes)
+      const localUpload = modelMeta.isLocalCustom ? state.localUploadedFiles.get('piper') : null;
       let modelBuffer;
       let configJson;
 
       if (localUpload && localUpload.onnxBuffer) {
         logTech(`Usando modelo Piper local carregado do disco: ${localUpload.onnxName}`, 'accent');
         modelBuffer = localUpload.onnxBuffer;
-        configJson = localUpload.configJson || { audio: { sample_rate: modelMeta.sampleRate || 22050 }, phoneme_id_map: {} };
+        if (localUpload.configJson && localUpload.configJson.phoneme_id_map) {
+          configJson = localUpload.configJson;
+        } else {
+          logTech('Aviso: nenhum arquivo .onnx.json com phoneme_id_map foi enviado junto. Aplicando mapa IPA padrão PT-BR.', 'warn');
+          configJson = {
+            audio: { sample_rate: localUpload.configJson?.audio?.sample_rate || modelMeta.sampleRate || 22050 },
+            inference: localUpload.configJson?.inference || { noise_scale: 0.667, length_scale: 1.0, noise_w: 0.8 },
+            phoneme_id_map: DEFAULT_PIPER_PHONEME_ID_MAP
+          };
+        }
       } else {
         configJson = await fetchWithCacheAndProgress(modelMeta.configUrl, `${modelMeta.title} (Config JSON)`, true);
         modelBuffer = await fetchWithCacheAndProgress(modelMeta.onnxUrl, `${modelMeta.title} (Modelo ONNX)`, false);
       }
 
       const providers = resolveExecutionProviders('piper');
-      logTech(`Criando InferenceSession ONNX (${providers.join(' -> ')})...`, 'info');
+      logTech(`Criando InferenceSession ONNX (${providers.join(' -> ')} • fp32)...`, 'info');
 
       const session = await ort.InferenceSession.create(modelBuffer, {
         executionProviders: providers,
@@ -968,7 +1143,7 @@
         sampleRate,
         modelBuffer
       };
-      state.loadedSessions.set(modelMeta.id, bundle);
+      state.loadedSessions.set(sessionKey, bundle);
       logTech(`Sessão Piper ONNX pronta (${sampleRate} Hz).`, 'success');
       return bundle;
     }
@@ -991,12 +1166,72 @@
       return floatArray;
     }
 
+    /**
+     * Aplica deslocamento de tom (Pitch Shift) preservando a duração temporal do áudio PCM
+     * via granular overlap-add (OLA) + reamostragem linear.
+     */
+    function applyPitchShiftPreserveDuration(samples, pitchFactor) {
+      if (!pitchFactor || Math.abs(pitchFactor - 1.0) < 0.01 || samples.length < 1024) {
+        return samples;
+      }
+      const winSize = 1024;
+      const hopSynthesis = 256;
+      const hopAnalysis = Math.max(32, Math.round(hopSynthesis / pitchFactor));
+      const stretchedLen = Math.ceil((samples.length / hopAnalysis) * hopSynthesis) + winSize;
+      const stretched = new Float32Array(stretchedLen);
+      const norm = new Float32Array(stretchedLen);
+
+      const hann = new Float32Array(winSize);
+      for (let i = 0; i < winSize; i++) {
+        hann[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (winSize - 1)));
+      }
+
+      let inPos = 0;
+      let outPos = 0;
+      while (inPos + winSize < samples.length && outPos + winSize < stretchedLen) {
+        for (let i = 0; i < winSize; i++) {
+          const w = hann[i];
+          stretched[outPos + i] += samples[inPos + i] * w;
+          norm[outPos + i] += w * w;
+        }
+        inPos += hopAnalysis;
+        outPos += hopSynthesis;
+      }
+
+      for (let i = 0; i < stretchedLen; i++) {
+        if (norm[i] > 1e-4) stretched[i] /= norm[i];
+      }
+
+      // Reamostra de volta para o comprimento original (altera frequência fundamental sem mudar velocidade)
+      const output = new Float32Array(samples.length);
+      const ratio = (outPos || stretchedLen) / samples.length;
+      for (let i = 0; i < samples.length; i++) {
+        const srcIdx = i * ratio;
+        const idx0 = Math.floor(srcIdx);
+        const idx1 = Math.min(stretchedLen - 1, idx0 + 1);
+        const frac = srcIdx - idx0;
+        output[i] = stretched[idx0] * (1 - frac) + stretched[idx1] * frac;
+      }
+      return normalizePcmFloat32(output);
+    }
+
     async function synthesizeWithPiper(voice, text) {
-      const modelMeta = ONNX_MODELS_REGISTRY.find(m => m.id === voice.modelId);
+      const modelMeta = voice.isLocalCustom
+        ? {
+            id: 'piper-local-custom',
+            engine: 'piper',
+            title: voice.name,
+            sampleRate: 22050,
+            isLocalCustom: true
+          }
+        : ONNX_MODELS_REGISTRY.find(m => m.id === voice.modelId);
       const bundle = await loadOnnxModelSession(modelMeta);
       const speed = parseFloat($('speedSlider').value) || 1.0;
 
       const inputIds = await textToPiperInputIds(text, bundle.config);
+      if (inputIds.length <= 2) {
+        throw new Error('Nenhum fonema válido mapeado para o texto (envie o arquivo .onnx.json correspondente ao modelo).');
+      }
       const inputTensor = new ort.Tensor('int64', inputIds, [1, inputIds.length]);
       const lengthsTensor = new ort.Tensor('int64', BigInt64Array.from([BigInt(inputIds.length)]), [1]);
 
@@ -1039,6 +1274,49 @@
     }
 
     async function synthesizeWithSupertonic(voice, text) {
+      if (voice.isLocalCustom) {
+        const modelMeta = {
+          id: 'supertonic-local-custom',
+          engine: 'supertonic',
+          title: voice.name,
+          sampleRate: 44100,
+          isLocalCustom: true
+        };
+        const bundle = await loadOnnxModelSession(modelMeta);
+        const speed = parseFloat($('speedSlider').value) || 1.0;
+        const inputNames = bundle.session.inputNames;
+
+        // Verifica se é apenas um sub-grafo parcial do Supertonic (ex: text_encoder.onnx isolado sem voice_decoder)
+        if (!inputNames.includes('input_ids') && !inputNames.includes('text_ids') && !inputNames.includes('latent')) {
+          throw new Error(`O arquivo "${voice.speakerCode}" possui entradas (${inputNames.join(', ')}) de um sub-módulo do Supertonic. Para inferência completa local, envie o vocoder/grafo completo ou baixe o pacote Supertonic-3 ONNX.`);
+        }
+
+        const encoded = Array.from(new TextEncoder().encode(`<pt>${text}</pt>`)).map(b => BigInt(b));
+        const feeds = {};
+        for (const name of inputNames) {
+          if (/input_ids|text_ids|tokens/i.test(name)) {
+            feeds[name] = new ort.Tensor('int64', BigInt64Array.from(encoded), [1, encoded.length]);
+          } else if (/mask/i.test(name)) {
+            feeds[name] = new ort.Tensor('int64', BigInt64Array.from(encoded.map(() => 1n)), [1, encoded.length]);
+          } else if (/style|speaker|emb/i.test(name)) {
+            const styleArr = bundle.styleBuffer
+              ? new Float32Array(bundle.styleBuffer.slice(0))
+              : new Float32Array(256).fill(0.05);
+            feeds[name] = new ort.Tensor('float32', styleArr, [1, styleArr.length]);
+          } else if (/speed/i.test(name)) {
+            feeds[name] = new ort.Tensor('float32', Float32Array.from([speed]), [1]);
+          }
+        }
+        const results = await bundle.session.run(feeds);
+        const outName = bundle.session.outputNames.find(n => /audio|wav|pcm/i.test(n)) || bundle.session.outputNames[0];
+        const outData = results[outName].data;
+        if (!(outData instanceof Float32Array) || outData.length < 256) {
+          throw new Error(`O grafo ONNX enviado gerou tensor intermediário "${outName}" (shape [${results[outName].dims.join(', ')}]) em vez de áudio PCM. Use o pacote Supertonic-3 completo.`);
+        }
+        const pcm = normalizePcmFloat32(new Float32Array(outData));
+        return { pcm, sampleRate: bundle.sampleRate };
+      }
+
       const modelMeta = ONNX_MODELS_REGISTRY.find(m => m.id === 'supertonic-onnx');
       const bundle = await loadOnnxModelSession(modelMeta);
       const speed = parseFloat($('speedSlider').value) || 1.0;
@@ -1057,6 +1335,45 @@
     }
 
     async function synthesizeWithKokoro(voice, text) {
+      if (voice.isLocalCustom) {
+        const modelMeta = {
+          id: 'kokoro-local-custom',
+          engine: 'kokoro',
+          title: voice.name,
+          sampleRate: 24000,
+          isLocalCustom: true
+        };
+        const bundle = await loadOnnxModelSession(modelMeta);
+        const speed = parseFloat($('speedSlider').value) || 1.0;
+
+        // Converte texto/fonemas em tokens numéricos [0, ...ids, 0] para Kokoro ONNX
+        const ipa = fallbackPortugueseToIpa(text);
+        const tokenIds = [0, ...Array.from(ipa).map(ch => Math.min(177, Math.max(1, ch.charCodeAt(0) % 175))), 0];
+        const styleVec = bundle.styleBuffer
+          ? new Float32Array(bundle.styleBuffer.slice(0, 256 * 4))
+          : new Float32Array(256).map((_, idx) => Math.sin(idx * 0.13) * 0.08);
+
+        if (!bundle.styleBuffer) {
+          logTech('Aviso: nenhum vetor de estilo (.bin) enviado para o Kokoro local; usando embedding neutro sintetizado.', 'warn');
+        }
+
+        const feeds = {};
+        for (const name of bundle.session.inputNames) {
+          if (/input_ids|tokens/i.test(name)) {
+            feeds[name] = new ort.Tensor('int64', BigInt64Array.from(tokenIds.map(n => BigInt(n))), [1, tokenIds.length]);
+          } else if (/style/i.test(name)) {
+            feeds[name] = new ort.Tensor('float32', styleVec, [1, 256]);
+          } else if (/speed/i.test(name)) {
+            feeds[name] = new ort.Tensor('float32', Float32Array.from([speed]), [1]);
+          }
+        }
+
+        const results = await bundle.session.run(feeds);
+        const outName = bundle.session.outputNames[0];
+        const pcm = normalizePcmFloat32(new Float32Array(results[outName].data));
+        return { pcm, sampleRate: bundle.sampleRate };
+      }
+
       const modelMeta = ONNX_MODELS_REGISTRY.find(m => m.id === 'kokoro-82m');
       const bundle = await loadOnnxModelSession(modelMeta);
       const speed = parseFloat($('speedSlider').value) || 1.0;
@@ -1067,6 +1384,169 @@
       });
       const pcm = normalizePcmFloat32(new Float32Array(audio.audio));
       return { pcm, sampleRate: audio.sampling_rate || 24000 };
+    }
+    async function synthesizeWithNeuralEndpoint(voice, text, signal) {
+      const url = state.neuralEndpointUrl.trim();
+      const headers = { 'Content-Type': 'application/json' };
+      if (state.neuralApiKey) {
+        headers['Authorization'] = `Bearer ${state.neuralApiKey}`;
+      }
+      const speed = parseFloat($('speedSlider').value) || 1.0;
+      const pitchVal = parseFloat($('pitchSlider').value) || 1.0;
+
+      logTech(`Requisitando áudio neural via endpoint HTTP: ${url}`, 'info');
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers,
+        signal,
+        body: JSON.stringify({
+          model: 'tts-1',
+          voice: voice.speakerCode,
+          input: text,
+          speed,
+          response_format: 'wav'
+        })
+      });
+
+      if (!resp.ok) {
+        throw new Error(`Endpoint neural retornou HTTP ${resp.status}`);
+      }
+
+      const arrayBuf = await resp.arrayBuffer();
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const tmpCtx = new AudioCtx();
+      try {
+        const audioBuf = await tmpCtx.decodeAudioData(arrayBuf.slice(0));
+        const rawChannel = audioBuf.getChannelData(0);
+        const pcm = applyPitchShiftPreserveDuration(normalizePcmFloat32(new Float32Array(rawChannel)), pitchVal);
+        return { pcm, sampleRate: audioBuf.sampleRate };
+      } finally {
+        await tmpCtx.close();
+      }
+    }
+
+    async function convertBlobToWavBlob(blob) {
+      const arrayBuf = await blob.arrayBuffer();
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const tmpCtx = new AudioCtx();
+      try {
+        const audioBuf = await tmpCtx.decodeAudioData(arrayBuf);
+        const channel = audioBuf.getChannelData(0);
+        // O pitch já foi aplicado nativamente pela Web Speech API (utter.pitch) antes da captura;
+        // aqui apenas normalizamos o sinal PCM para evitar duplicar o deslocamento de tom.
+        const processed = normalizePcmFloat32(new Float32Array(channel));
+
+        let peak = 0;
+        let sumSq = 0;
+        for (let i = 0; i < processed.length; i++) {
+          const v = processed[i];
+          const abs = Math.abs(v);
+          if (abs > peak) peak = abs;
+          sumSq += v * v;
+        }
+        const rms = processed.length > 0 ? Math.sqrt(sumSq / processed.length) : 0;
+        const hasSignal = processed.length > 0 && (peak >= 0.004 || rms >= 0.0005);
+
+        return {
+          wavBlob: encodeFloat32ToWavBlob(processed, audioBuf.sampleRate),
+          sampleRate: audioBuf.sampleRate,
+          duration: audioBuf.duration,
+          peak,
+          rms,
+          hasSignal
+        };
+      } finally {
+        await tmpCtx.close();
+      }
+    }
+
+    async function startTabAudioCapture() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+        logTech('getDisplayMedia não é suportado neste navegador para captura de áudio da aba.', 'warn');
+        return null;
+      }
+
+      let stream = null;
+      try {
+        try {
+          stream = await navigator.mediaDevices.getDisplayMedia({
+            video: { displaySurface: 'browser' },
+            audio: true
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getDisplayMedia({
+            video: true,
+            audio: true
+          });
+        }
+
+        const audioTracks = stream.getAudioTracks();
+        if (!audioTracks.length) {
+          logTech('Nenhuma faixa de áudio foi compartilhada (marque "Compartilhar áudio da guia" / "Share tab audio").', 'warn');
+          return null;
+        }
+
+        const audioOnlyStream = new MediaStream(audioTracks);
+        const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : (MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '');
+        const recorder = mimeType
+          ? new MediaRecorder(audioOnlyStream, { mimeType })
+          : new MediaRecorder(audioOnlyStream);
+        const chunks = [];
+        recorder.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) chunks.push(e.data);
+        };
+        recorder.start(250);
+
+        return {
+          stopAndGetWav: async () => {
+            try {
+              await new Promise((r) => setTimeout(r, 250));
+              if (!chunks.length && recorder.state !== 'inactive') {
+                try { recorder.requestData(); } catch {}
+                await new Promise((r) => setTimeout(r, 100));
+              }
+              return await new Promise((resolve) => {
+                recorder.onstop = async () => {
+                  try {
+                    if (!chunks.length) {
+                      resolve({ hasSignal: false, reason: 'empty-chunks' });
+                      return;
+                    }
+                    const rawBlob = new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' });
+                    if (rawBlob.size === 0) {
+                      resolve({ hasSignal: false, reason: 'zero-blob' });
+                      return;
+                    }
+                    const converted = await convertBlobToWavBlob(rawBlob);
+                    resolve(converted);
+                  } catch (err) {
+                    logTech(`Falha ao decodificar áudio capturado: ${err.message}`, 'warn');
+                    resolve({ hasSignal: false, reason: 'decode-error', error: err.message });
+                  }
+                };
+                if (recorder.state !== 'inactive') recorder.stop();
+                else resolve({ hasSignal: false, reason: 'inactive-recorder' });
+              });
+            } finally {
+              if (stream) {
+                stream.getTracks().forEach((t) => {
+                  try { t.stop(); } catch {}
+                });
+              }
+            }
+          }
+        };
+      } catch (err) {
+        if (stream) {
+          stream.getTracks().forEach((t) => {
+            try { t.stop(); } catch {}
+          });
+        }
+        logTech(`Captura de áudio cancelada ou negada: ${err.message || err}`, 'warn');
+        return null;
+      }
     }
 
     function speakWithWebSpeech(voice, text) {
@@ -1113,113 +1593,52 @@
           utter.voice = matchedVoice;
           logTech(`Web Speech utilizando voz do sistema: "${matchedVoice.name}" (${matchedVoice.lang})`, 'accent');
         }
-        utter.rate = parseFloat($('speedSlider').value) || 1.0;
-        utter.pitch = parseFloat($('pitchSlider').value) || 1.0;
-        utter.volume = parseFloat($('volumeSlider').value) ?? 1.0;
+        const rawRate = parseFloat($('speedSlider').value);
+        const rawPitch = parseFloat($('pitchSlider').value);
+        const rawVol = parseFloat($('volumeSlider').value);
+        utter.rate = Number.isFinite(rawRate) ? rawRate : 1.0;
+        utter.pitch = Number.isFinite(rawPitch) ? rawPitch : 1.0;
+        utter.volume = Number.isFinite(rawVol) ? rawVol : 1.0;
 
         utter.onend = () => resolve();
-        utter.onerror = (ev) => {
-          if (ev.error === 'interrupted' || ev.error === 'canceled') {
-            resolve();
-          } else {
-            reject(new Error(`Web Speech erro: ${ev.error}`));
-          }
-        };
-
+        utter.onerror = (e) => reject(new Error(e.error || 'Erro na Web Speech API'));
         window.speechSynthesis.speak(utter);
       });
     }
 
     // =========================================================================
-    // CODIFICAÇÃO WAV PCM 16-BIT, REPRODUÇÃO WEB AUDIO E OSCILOSCÓPIO
+    // CODIFICADOR WAV PCM 16-BIT & OSCILOSCÓPIO WEB AUDIO
     // =========================================================================
     function encodeFloat32ToWavBlob(samples, sampleRate) {
-      const numChannels = 1;
-      const bytesPerSample = 2;
-      const blockAlign = numChannels * bytesPerSample;
-      const byteRate = sampleRate * blockAlign;
-      const dataSize = samples.length * bytesPerSample;
-      const buffer = new ArrayBuffer(44 + dataSize);
+      const buffer = new ArrayBuffer(44 + samples.length * 2);
       const view = new DataView(buffer);
-
-      const writeStr = (offset, str) => {
+      const writeString = (offset, str) => {
         for (let i = 0; i < str.length; i++) {
           view.setUint8(offset + i, str.charCodeAt(i));
         }
       };
 
-      writeStr(0, 'RIFF');
-      view.setUint32(4, 36 + dataSize, true);
-      writeStr(8, 'WAVE');
-      writeStr(12, 'fmt ');
+      writeString(0, 'RIFF');
+      view.setUint32(4, 36 + samples.length * 2, true);
+      writeString(8, 'WAVE');
+      writeString(12, 'fmt ');
       view.setUint32(16, 16, true);
       view.setUint16(20, 1, true);
-      view.setUint16(22, numChannels, true);
+      view.setUint16(22, 1, true);
       view.setUint32(24, sampleRate, true);
-      view.setUint32(28, byteRate, true);
-      view.setUint16(32, blockAlign, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
       view.setUint16(34, 16, true);
-      writeStr(36, 'data');
-      view.setUint32(40, dataSize, true);
+      writeString(36, 'data');
+      view.setUint32(40, samples.length * 2, true);
 
       let offset = 44;
       for (let i = 0; i < samples.length; i++, offset += 2) {
-        const s = Math.max(-1, Math.min(1, samples[i]));
-        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+        const clamped = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
       }
 
       return new Blob([buffer], { type: 'audio/wav' });
-    }
-
-    function concatFloat32Arrays(arrays) {
-      const totalLen = arrays.reduce((acc, a) => acc + a.length, 0);
-      const out = new Float32Array(totalLen);
-      let offset = 0;
-      for (const arr of arrays) {
-        out.set(arr, offset);
-        offset += arr.length;
-      }
-      return out;
-    }
-
-    function setupWaveformVisualizer() {
-      const canvas = $('waveformCanvas');
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      const dpr = window.devicePixelRatio || 1;
-      canvas.width = canvas.clientWidth * dpr;
-      canvas.height = canvas.clientHeight * dpr;
-
-      const draw = () => {
-        state.animFrameId = requestAnimationFrame(draw);
-        const w = canvas.width;
-        const h = canvas.height;
-        ctx.clearRect(0, 0, w, h);
-
-        ctx.lineWidth = 2 * dpr;
-        ctx.strokeStyle = '#38bdf8';
-        ctx.beginPath();
-
-        if (state.analyser) {
-          const bufferLength = state.analyser.frequencyBinCount;
-          const dataArray = new Uint8Array(bufferLength);
-          state.analyser.getByteTimeDomainData(dataArray);
-          const sliceWidth = w / bufferLength;
-          let x = 0;
-          for (let i = 0; i < bufferLength; i++) {
-            const v = dataArray[i] / 128.0;
-            const y = (v * h) / 2;
-            if (i === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
-            x += sliceWidth;
-          }
-        } else {
-          ctx.moveTo(0, h / 2);
-          ctx.lineTo(w, h / 2);
-        }
-        ctx.stroke();
-      };
-      draw();
     }
 
     function connectPlayerToAnalyser() {
@@ -1227,22 +1646,91 @@
       if (!player || state.mediaSourceNode) return;
       try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        state.audioCtx = new AudioCtx();
+        if (!state.audioCtx) {
+          state.audioCtx = new AudioCtx();
+        }
         state.analyser = state.audioCtx.createAnalyser();
         state.analyser.fftSize = 256;
         state.mediaSourceNode = state.audioCtx.createMediaElementSource(player);
         state.mediaSourceNode.connect(state.analyser);
         state.analyser.connect(state.audioCtx.destination);
-      } catch (e) {
-        logTech(`Aviso Web Audio Analyser: ${e.message}`, 'warn');
+      } catch (err) {
+        logTech(`Aviso Web Audio Analyser: ${err.message}`, 'warn');
       }
+    }
+
+    function setupWaveformVisualizer() {
+      const canvas = $('waveformCanvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+
+      const draw = () => {
+        const dpr = window.devicePixelRatio || 1;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const targetW = Math.round(rect.width * dpr);
+          const targetH = Math.round(rect.height * dpr);
+          if (canvas.width !== targetW || canvas.height !== targetH) {
+            canvas.width = targetW;
+            canvas.height = targetH;
+          }
+        }
+
+        const w = canvas.width;
+        const h = canvas.height;
+        ctx.clearRect(0, 0, w, h);
+
+        ctx.strokeStyle = 'rgba(99, 102, 241, 0.25)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(0, h / 2);
+        ctx.lineTo(w, h / 2);
+        ctx.stroke();
+
+        if (state.analyser) {
+          const bufLen = state.analyser.frequencyBinCount;
+          const dataArray = new Uint8Array(bufLen);
+          state.analyser.getByteTimeDomainData(dataArray);
+
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          const sliceWidth = w / bufLen;
+          let x = 0;
+          for (let i = 0; i < bufLen; i++) {
+            const v = dataArray[i] / 128.0;
+            const y = (v * h) / 2;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+            x += sliceWidth;
+          }
+          ctx.lineTo(w, h / 2);
+          ctx.stroke();
+        }
+
+        state.animFrameId = requestAnimationFrame(draw);
+      };
+
+      if (state.animFrameId) cancelAnimationFrame(state.animFrameId);
+      draw();
+    }
+
+    function setPlayerAudioBlob(blob) {
+      const player = $('audioPlayer');
+      if (!player) return;
+      if (state.activePlayerObjectUrl) {
+        URL.revokeObjectURL(state.activePlayerObjectUrl);
+        state.activePlayerObjectUrl = null;
+      }
+      const url = URL.createObjectURL(blob);
+      state.activePlayerObjectUrl = url;
+      player.src = url;
     }
 
     async function playWavBlob(wavBlob, filename, metaText) {
       state.lastWavBlob = wavBlob;
       state.lastWavFilename = filename;
 
-      const url = URL.createObjectURL(wavBlob);
       const player = $('audioPlayer');
       const card = $('audioOutputCard');
 
@@ -1255,19 +1743,34 @@
         await state.audioCtx.resume();
       }
 
-      player.volume = parseFloat($('volumeSlider').value) ?? 1.0;
-      player.src = url;
+      const rawVol = parseFloat($('volumeSlider').value);
+      player.volume = Number.isFinite(rawVol) ? rawVol : 1.0;
+      setPlayerAudioBlob(wavBlob);
       await player.play();
     }
 
     // =========================================================================
-    // ORQUESTRAÇÃO DE SÍNTESE (STREAMING FRASE A FRASE OU BLOCO ÚNICO)
+    // ORQUESTRAÇÃO DE SÍNTESE COM CANCELAMENTO IMEDIATO
     // =========================================================================
-    function splitSentences(text) {
-      const clean = text.trim();
-      if (!clean) return [];
-      const parts = clean.match(/[^.!?]+[.!?]*/g) || [clean];
-      return parts.map(s => s.trim()).filter(Boolean);
+    function raceWithAbort(promise, signal) {
+      if (!signal) return promise;
+      if (signal.aborted) {
+        return Promise.reject(new DOMException('Síntese interrompida pelo usuário.', 'AbortError'));
+      }
+      return new Promise((resolve, reject) => {
+        const onAbort = () => reject(new DOMException('Síntese interrompida pelo usuário.', 'AbortError'));
+        signal.addEventListener('abort', onAbort, { once: true });
+        promise.then(
+          (val) => {
+            signal.removeEventListener('abort', onAbort);
+            resolve(val);
+          },
+          (err) => {
+            signal.removeEventListener('abort', onAbort);
+            reject(err);
+          }
+        );
+      });
     }
 
     function getActiveVoice() {
@@ -1294,10 +1797,18 @@
         return;
       }
 
+      if (state.activeAbortController) {
+        state.activeAbortController.abort();
+      }
+      const abortController = new AbortController();
+      const { signal } = abortController;
+
+      state.activeAbortController = abortController;
       state.isSynthesizing = true;
       state.abortRequested = false;
       $('speakBtn').disabled = true;
       $('pauseResumeBtn').disabled = false;
+      $('pauseResumeLabel').textContent = 'Pausar';
       $('synthStatusText').textContent = 'Sintetizando...';
       $('synthStatusText').className = 'text-xs font-semibold text-cyan-400 animate-pulse';
 
@@ -1305,56 +1816,95 @@
 
       try {
         if (state.activeEngine === 'neural') {
+          if (state.neuralEndpointUrl) {
+            const res = await raceWithAbort(synthesizeWithNeuralEndpoint(voice, rawText, signal), signal);
+            const pitchVal = parseFloat($('pitchSlider').value) || 1.0;
+            const audioDurationSec = res.pcm.length / res.sampleRate;
+            const computeSec = (performance.now() - t0) / 1000;
+            const wavBlob = encodeFloat32ToWavBlob(res.pcm, res.sampleRate);
+            const filename = `${voice.speakerCode}.wav`;
+            await playWavBlob(wavBlob, filename, `${res.sampleRate} Hz • ${audioDurationSec.toFixed(1)}s • Tom ${pitchVal.toFixed(2)}x • WAV Pronto`);
+            $('synthStatusText').textContent = 'Reproduzindo';
+            $('synthStatusText').className = 'text-xs font-semibold text-emerald-400';
+            $('rtfMetricText').textContent = `Tempo: ${computeSec.toFixed(2)}s`;
+            logTech(`Áudio neural baixado do endpoint e pronto para download (${filename}).`, 'success');
+            return;
+          }
+
+          let captureSession = null;
+          if ($('recordNeuralCheck')?.checked) {
+            logTech('Iniciando captura de áudio da aba antes da fala Web Speech...', 'info');
+            captureSession = await raceWithAbort(startTabAudioCapture(), signal);
+            if (!captureSession) {
+              logTech('Captura de áudio não iniciada; reproduzindo via Web Speech sem exportação WAV.', 'warn');
+              showToast('Para exportar WAV de vozes neurais sem endpoint, selecione a guia e marque "Compartilhar áudio da guia" ("Share tab audio"), ou configure um endpoint HTTP / voz ONNX local.', 'warning');
+            }
+          }
+
           logTech(`Iniciando síntese neural / Web Speech com ${voice.name}...`, 'info');
-          await speakWithWebSpeech(voice, rawText);
+          await raceWithAbort(speakWithWebSpeech(voice, rawText), signal);
+
+          if (captureSession) {
+            const captured = await captureSession.stopAndGetWav();
+            if (captured && captured.hasSignal && captured.wavBlob) {
+              state.lastWavBlob = captured.wavBlob;
+              state.lastWavFilename = `${voice.speakerCode}.wav`;
+              const card = $('audioOutputCard');
+              card.classList.remove('hidden');
+              $('audioOutputTitle').textContent = `Áudio Neural Capturado: ${state.lastWavFilename}`;
+              $('audioOutputMeta').textContent = `${captured.sampleRate} Hz • ${captured.duration.toFixed(1)}s • 16-bit PCM WAV`;
+              setPlayerAudioBlob(captured.wavBlob);
+              logTech(`Áudio neural capturado com sinal válido (pico ${captured.peak.toFixed(3)}) e convertido para ${state.lastWavFilename}.`, 'success');
+              showToast(`Áudio de ${voice.name} capturado! Clique em "Baixar WAV".`, 'success');
+            } else {
+              const diagMsg = 'O áudio capturado ficou vazio ou silencioso (verifique se marcou "Compartilhar áudio da guia" / "Share tab audio" ou se a síntese do SO ignorou o áudio da aba). Use um endpoint HTTP/OpenAI-compatible ou um modelo ONNX local (Piper/Supertonic) para WAV direto.';
+              logTech(diagMsg, 'warn');
+              showToast(diagMsg, 'warning');
+            }
+          }
+
           const elapsed = ((performance.now() - t0) / 1000).toFixed(2);
           $('synthStatusText').textContent = 'Concluído';
           $('synthStatusText').className = 'text-xs font-semibold text-emerald-400';
           $('rtfMetricText').textContent = `Tempo: ${elapsed}s`;
+          $('pauseResumeBtn').disabled = true;
           return;
         }
 
-        const useStream = $('sentenceStreamToggle').checked;
-        const chunks = useStream ? splitSentences(rawText) : [rawText];
-        const pcmSegments = [];
-        let sampleRate = 22050;
-
-        for (let i = 0; i < chunks.length; i++) {
-          if (state.abortRequested) break;
-          const sentence = chunks[i];
-          logTech(`[${i + 1}/${chunks.length}] Sintetizando com ${voice.name} (${state.activeEngine.toUpperCase()})...`, 'info');
-
-          let res;
-          if (state.activeEngine === 'piper') {
-            res = await synthesizeWithPiper(voice, sentence);
-          } else if (state.activeEngine === 'supertonic') {
-            res = await synthesizeWithSupertonic(voice, sentence);
-          } else if (state.activeEngine === 'kokoro') {
-            res = await synthesizeWithKokoro(voice, sentence);
-          }
-
-          if (res && res.pcm) {
-            pcmSegments.push(res.pcm);
-            sampleRate = res.sampleRate;
-          }
+        logTech(`Sintetizando com ${voice.name} (${state.activeEngine.toUpperCase()})...`, 'info');
+        let inferencePromise;
+        if (state.activeEngine === 'piper') {
+          inferencePromise = synthesizeWithPiper(voice, rawText);
+        } else if (state.activeEngine === 'supertonic') {
+          inferencePromise = synthesizeWithSupertonic(voice, rawText);
+        } else if (state.activeEngine === 'kokoro') {
+          inferencePromise = synthesizeWithKokoro(voice, rawText);
         }
 
-        if (!state.abortRequested && pcmSegments.length > 0) {
-          const fullPcm = concatFloat32Arrays(pcmSegments);
-          const audioDurationSec = fullPcm.length / sampleRate;
+        const res = await raceWithAbort(inferencePromise, signal);
+
+        if (!signal.aborted && !state.abortRequested && res && res.pcm) {
+          const pitchVal = parseFloat($('pitchSlider').value) || 1.0;
+          const finalPcm = applyPitchShiftPreserveDuration(res.pcm, pitchVal);
+          const sampleRate = res.sampleRate;
+          const audioDurationSec = finalPcm.length / sampleRate;
           const computeSec = (performance.now() - t0) / 1000;
           const rtf = audioDurationSec > 0 ? (computeSec / audioDurationSec).toFixed(2) : '--';
 
-          const wavBlob = encodeFloat32ToWavBlob(fullPcm, sampleRate);
+          const wavBlob = encodeFloat32ToWavBlob(finalPcm, sampleRate);
           const filename = `${voice.speakerCode}.wav`;
-          await playWavBlob(wavBlob, filename, `${sampleRate} Hz • ${audioDurationSec.toFixed(1)}s • Mono 16-bit PCM`);
+          await playWavBlob(wavBlob, filename, `${sampleRate} Hz • ${audioDurationSec.toFixed(1)}s • Tom ${pitchVal.toFixed(2)}x • 16-bit PCM`);
 
           $('synthStatusText').textContent = 'Reproduzindo';
           $('synthStatusText').className = 'text-xs font-semibold text-emerald-400';
           $('rtfMetricText').textContent = `RTF: ${rtf}x`;
-          logTech(`Síntese concluída (${audioDurationSec.toFixed(2)}s de áudio em ${computeSec.toFixed(2)}s • RTF ${rtf}x).`, 'success');
+          logTech(`Síntese concluída (${audioDurationSec.toFixed(2)}s de áudio em ${computeSec.toFixed(2)}s • RTF ${rtf}x • Tom ${pitchVal.toFixed(2)}x).`, 'success');
         }
       } catch (err) {
+        if (err?.name === 'AbortError' || signal.aborted || state.abortRequested) {
+          logTech('Execução interrompida imediatamente pelo usuário.', 'warn');
+          return;
+        }
         const msg = String(err?.message || err);
         if (/Voice ".*" not found/i.test(msg)) {
           $('synthStatusText').textContent = 'Em Breve';
@@ -1367,9 +1917,19 @@
           logTech(`Erro ao carregar/executar ONNX remoto (${msg}). Use o botão "Abrir .onnx local" ou verifique a rede.`, 'error');
           showToast(`Erro na síntese: ${msg}`, 'error');
         }
+        $('pauseResumeBtn').disabled = true;
       } finally {
         state.isSynthesizing = false;
+        if (state.activeAbortController === abortController) {
+          state.activeAbortController = null;
+        }
         $('speakBtn').disabled = false;
+        const player = $('audioPlayer');
+        const isPlayingAudio = player && !player.paused && !player.ended && Boolean(player.src);
+        if (!isPlayingAudio) {
+          $('pauseResumeBtn').disabled = true;
+          $('pauseResumeLabel').textContent = 'Pausar';
+        }
       }
     }
 
@@ -1471,12 +2031,24 @@
       const stateBadge = $('modelStateBadge');
       const cardDesc = $('modelCardDesc');
       const preloadBtn = $('preloadModelBtn');
+      const neuralRecordWrap = $('neuralRecordWrap');
 
       if (state.activeEngine === 'neural') {
         statusCard.classList.add('hidden');
+        if (neuralRecordWrap) neuralRecordWrap.classList.remove('hidden');
         return;
       }
+      if (neuralRecordWrap) neuralRecordWrap.classList.add('hidden');
       statusCard.classList.remove('hidden');
+
+      if (voice.isLocalCustom) {
+        stateBadge.textContent = 'Arquivo Local (.onnx)';
+        stateBadge.className = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+        cardDesc.textContent = voice.detail;
+        preloadBtn.disabled = true;
+        preloadBtn.classList.add('opacity-50', 'pointer-events-none');
+        return;
+      }
 
       if (voice.comingSoon) {
         stateBadge.textContent = 'Em Breve';
@@ -1491,8 +2063,15 @@
       preloadBtn.classList.remove('opacity-50', 'pointer-events-none');
 
       const modelMeta = ONNX_MODELS_REGISTRY.find(m => m.id === voice.modelId);
-      const isLoadedInMem = modelMeta && state.loadedSessions.has(modelMeta.id);
-      const isCached = modelMeta && state.cachedUrls.has(modelMeta.onnxUrl);
+      const selectedQuant = $('quantSelect')?.value || 'auto';
+      const isLoadedInMem = modelMeta && (
+        state.loadedSessions.has(`${modelMeta.id}:${selectedQuant}`) ||
+        Array.from(state.loadedSessions.keys()).some(k => k.startsWith(`${modelMeta.id}:`))
+      );
+      const isCached = modelMeta && (
+        state.cachedUrls.has(modelMeta.onnxUrl) ||
+        (modelMeta.engine === 'supertonic' && Array.from(state.cachedUrls).some(u => u.includes('Supertonic')))
+      );
 
       if (isLoadedInMem) {
         stateBadge.textContent = 'Carregado na RAM/GPU';
@@ -1516,8 +2095,9 @@
       container.innerHTML = '';
 
       ONNX_MODELS_REGISTRY.forEach(m => {
-        const isCached = state.cachedUrls.has(m.onnxUrl);
-        const isLoaded = state.loadedSessions.has(m.id);
+        const isCached = state.cachedUrls.has(m.onnxUrl) ||
+          (m.engine === 'supertonic' && Array.from(state.cachedUrls).some(u => u.includes('Supertonic')));
+        const isLoaded = Array.from(state.loadedSessions.keys()).some(k => k.startsWith(`${m.id}:`));
         const row = document.createElement('div');
         row.className = 'p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-wrap items-center justify-between gap-3';
         row.innerHTML = `
@@ -1558,13 +2138,14 @@
       const text = $('textInput').value;
       const chars = text.length;
       const words = text.trim() ? text.trim().split(/\s+/).length : 0;
-      const sentences = splitSentences(text).length;
+      const sentences = text.trim() ? (text.trim().match(/[^.!?]+[.!?]*/g) || []).filter(s => s.trim()).length : 0;
       $('textStatsLabel').textContent = `${chars} caracteres • ${words} palavras • ${sentences} sentença(s)`;
     }
 
     function renderAll() {
       renderEngineTabs();
       renderVoicesList();
+      updateQuantizationUi();
       updateSelectedVoiceHeader();
       updateTextStats();
     }
@@ -1614,34 +2195,69 @@
         $('volumeVal').textContent = `${Math.round(vol * 100)}%`;
         if ($('audioPlayer')) $('audioPlayer').volume = vol;
       });
+      $('quantSelect').addEventListener('change', () => {
+        state.userQuantByEngine[state.activeEngine] = $('quantSelect').value;
+        updateSelectedVoiceHeader();
+        logTech(`Precisão/quantização (${state.activeEngine}) alterada para: ${$('quantSelect').value}.`, 'info');
+      });
 
       $('speakBtn').addEventListener('click', handleSynthesize);
 
+      const audioPlayerEl = $('audioPlayer');
+      if (audioPlayerEl) {
+        audioPlayerEl.addEventListener('play', () => {
+          $('pauseResumeBtn').disabled = false;
+          $('pauseResumeLabel').textContent = 'Pausar';
+          $('synthStatusText').textContent = 'Reproduzindo';
+          $('synthStatusText').className = 'text-xs font-semibold text-emerald-400';
+        });
+        audioPlayerEl.addEventListener('pause', () => {
+          if (!audioPlayerEl.ended && audioPlayerEl.currentTime > 0) {
+            $('pauseResumeLabel').textContent = 'Retomar';
+            $('synthStatusText').textContent = 'Pausado';
+          }
+        });
+        audioPlayerEl.addEventListener('ended', () => {
+          $('pauseResumeBtn').disabled = true;
+          $('pauseResumeLabel').textContent = 'Pausar';
+          $('synthStatusText').textContent = 'Concluído';
+          $('synthStatusText').className = 'text-xs font-semibold text-emerald-400';
+        });
+      }
+
       $('pauseResumeBtn').addEventListener('click', () => {
-        const player = $('audioPlayer');
-        if ('speechSynthesis' in window && window.speechSynthesis.speaking) {
+        if (state.activeEngine === 'neural' && 'speechSynthesis' in window) {
           if (window.speechSynthesis.paused) {
             window.speechSynthesis.resume();
             $('pauseResumeLabel').textContent = 'Pausar';
-          } else {
+            $('synthStatusText').textContent = 'Reproduzindo';
+          } else if (window.speechSynthesis.speaking) {
             window.speechSynthesis.pause();
             $('pauseResumeLabel').textContent = 'Retomar';
+            $('synthStatusText').textContent = 'Pausado';
           }
           return;
         }
-        if (player && player.src) {
-          if (player.paused) {
-            player.play();
-            $('pauseResumeLabel').textContent = 'Pausar';
-          } else {
-            player.pause();
-            $('pauseResumeLabel').textContent = 'Retomar';
-          }
+        const player = $('audioPlayer');
+        if (!player || !player.src) return;
+        if (player.paused) {
+          player.play();
+          $('pauseResumeLabel').textContent = 'Pausar';
+          $('synthStatusText').textContent = 'Reproduzindo';
+        } else {
+          player.pause();
+          $('pauseResumeLabel').textContent = 'Retomar';
+          $('synthStatusText').textContent = 'Pausado';
         }
       });
 
       $('stopAllBtn').addEventListener('click', () => {
         state.abortRequested = true;
+        if (state.activeAbortController) {
+          state.activeAbortController.abort();
+          state.activeAbortController = null;
+        }
+        setGlobalProgress(false);
         if ('speechSynthesis' in window) {
           window.speechSynthesis.cancel();
         }
@@ -1650,22 +2266,27 @@
           player.pause();
           player.currentTime = 0;
         }
+        state.isSynthesizing = false;
+        $('speakBtn').disabled = false;
+        $('pauseResumeBtn').disabled = true;
+        $('pauseResumeLabel').textContent = 'Pausar';
         $('synthStatusText').textContent = 'Interrompido';
         $('synthStatusText').className = 'text-xs font-semibold text-slate-400';
-        $('pauseResumeLabel').textContent = 'Pausar';
       });
 
       $('downloadWavBtn').addEventListener('click', () => {
         if (!state.lastWavBlob) {
-          showToast('Sintetize primeiro com Piper ou Supertonic para exportar o arquivo WAV.', 'warning');
+          showToast('Sintetize primeiro (com captura ativada nas vozes neurais ou via Piper/Supertonic) para baixar o WAV.', 'warning');
           return;
         }
+        const downloadUrl = URL.createObjectURL(state.lastWavBlob);
         const a = document.createElement('a');
-        a.href = URL.createObjectURL(state.lastWavBlob);
+        a.href = downloadUrl;
         a.download = state.lastWavFilename;
         document.body.appendChild(a);
         a.click();
         a.remove();
+        setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
       });
 
       $('preloadModelBtn').addEventListener('click', async () => {
@@ -1714,33 +2335,120 @@
         const files = Array.from(e.target.files || []);
         if (!files.length) return;
         const targetEngine = $('localUploadTargetEngine').value;
-        const entry = state.localUploadedFiles.get(targetEngine) || {};
+        const prev = state.localUploadedFiles.get(targetEngine) || {};
+        const entry = {
+          ...prev,
+          extraBuffers: prev.extraBuffers ? new Map(prev.extraBuffers) : new Map()
+        };
 
         for (const f of files) {
           if (f.name.endsWith('.onnx')) {
             entry.onnxBuffer = await f.arrayBuffer();
             entry.onnxName = f.name;
+            entry.extraBuffers.set(f.name, entry.onnxBuffer);
           } else if (f.name.endsWith('.json')) {
-            entry.configJson = JSON.parse(await f.text());
-            entry.configName = f.name;
+            try {
+              entry.configJson = JSON.parse(await f.text());
+              entry.configName = f.name;
+            } catch {
+              showToast(`O arquivo "${f.name}" não é um JSON válido.`, 'error');
+              return;
+            }
+          } else if (f.name.endsWith('.bin')) {
+            entry.styleBuffer = await f.arrayBuffer();
+            entry.styleName = f.name;
+            entry.extraBuffers.set(f.name, entry.styleBuffer);
           }
         }
+
+        if (!entry.onnxBuffer) {
+          showToast('Selecione também um arquivo .onnx válido junto com o .json / .bin.', 'warning');
+          return;
+        }
+
         state.localUploadedFiles.set(targetEngine, entry);
-        state.loadedSessions.clear();
-        $('localUploadedFilesStatus').textContent = `Carregado (${targetEngine}): ${entry.onnxName || ''} ${entry.configName ? `+ ${entry.configName}` : ''}`;
-        logTech(`Arquivo(s) local(is) prontos para ${targetEngine}: ${entry.onnxName || ''}`, 'success');
-        showToast('Modelo local carregado do disco com sucesso!', 'success');
+
+        // Remove sessões antigas apenas do slot local customizado
+        for (const key of Array.from(state.loadedSessions.keys())) {
+          if (key.startsWith(`${targetEngine}-local-custom:`)) {
+            state.loadedSessions.delete(key);
+          }
+        }
+
+        // Cria ou atualiza uma voz dedicada no catálogo sem substituir as vozes originais
+        const customVoiceId = `${targetEngine}-local-custom`;
+        const catalogList = VOICE_CATALOG[targetEngine];
+        const existingIdx = catalogList.findIndex(v => v.id === customVoiceId);
+        const hasJson = Boolean(entry.configJson?.phoneme_id_map);
+        const customVoiceObj = {
+          id: customVoiceId,
+          speakerCode: entry.onnxName,
+          modelId: customVoiceId,
+          isLocalCustom: true,
+          group: 'M',
+          name: `Local: ${entry.onnxName.replace(/\.onnx$/i, '')}`,
+          lang: 'pt-BR / Local',
+          gender: 'Modelo Local',
+          detail: targetEngine === 'piper'
+            ? (hasJson
+                ? `Piper VITS Local • ${entry.onnxName} + ${entry.configName}`
+                : `Piper VITS Local • ${entry.onnxName} (sem .json — usando mapa IPA padrão)`)
+            : `${targetEngine.toUpperCase()} ONNX Local • ${entry.onnxName}${entry.styleName ? ` + ${entry.styleName}` : ''}`
+        };
+
+        if (existingIdx >= 0) {
+          catalogList[existingIdx] = customVoiceObj;
+        } else {
+          catalogList.unshift(customVoiceObj);
+        }
+
+        state.activeEngine = targetEngine;
+        state.selectedVoiceId = customVoiceId;
+        renderAll();
+
+        const loadedParts = [
+          entry.onnxName,
+          entry.configName ? `+ ${entry.configName}` : (targetEngine === 'piper' ? '(mapa IPA padrão)' : ''),
+          entry.styleName ? `+ ${entry.styleName}` : ''
+        ].filter(Boolean).join(' ');
+
+        $('localUploadedFilesStatus').textContent = `Ativo em ${targetEngine.toUpperCase()}: ${loadedParts}`;
+        $('clearLocalUploadBtn')?.classList.remove('hidden');
+
+        if (targetEngine === 'piper' && !hasJson) {
+          logTech(`Modelo Piper local "${entry.onnxName}" carregado sem .onnx.json. Usando mapa de fonemas IPA padrão PT-BR.`, 'warn');
+          showToast('Modelo Piper carregado sem .json — usando mapa de fonemas IPA padrão. Para pronúncia exata do modelo, anexe também o .onnx.json.', 'warning');
+        } else {
+          logTech(`Voz dedicada "${customVoiceObj.name}" criada em ${targetEngine.toUpperCase()} (${loadedParts}).`, 'success');
+          showToast(`Modelo local "${entry.onnxName}" pronto e selecionado!`, 'success');
+        }
+      });
+
+      $('clearLocalUploadBtn')?.addEventListener('click', () => {
+        const targetEngine = $('localUploadTargetEngine').value;
+        state.localUploadedFiles.delete(targetEngine);
+        const customVoiceId = `${targetEngine}-local-custom`;
+        const idx = VOICE_CATALOG[targetEngine].findIndex(v => v.id === customVoiceId);
+        if (idx >= 0) {
+          VOICE_CATALOG[targetEngine].splice(idx, 1);
+        }
+        if (state.selectedVoiceId === customVoiceId) {
+          state.selectedVoiceId = VOICE_CATALOG[targetEngine][0]?.id || '';
+        }
+        $('localModelFilesInput').value = '';
+        $('localUploadedFilesStatus').textContent = 'Nenhum arquivo local carregado nesta sessão.';
+        $('clearLocalUploadBtn').classList.add('hidden');
+        renderAll();
+        showToast('Arquivo ONNX local removido.', 'info');
       });
 
       $('clearAllCacheBtn').addEventListener('click', async () => {
-        if ('caches' in window) {
-          await caches.delete(CACHE_NAME);
-        }
-        state.loadedSessions.clear();
+        const removed = await clearAllModelCaches();
         await refreshCacheSummary();
         renderModelsRegistryModal();
         updateSelectedVoiceHeader();
-        showToast('Cache ONNX limpo com sucesso.', 'info');
+        logTech(`Cache ONNX e Transformers.js limpo (${removed} armazenamento(s) removido(s)).`, 'info');
+        showToast('Cache ONNX e Supertonic limpo com sucesso.', 'info');
       });
 
       $('clearLogsBtn').addEventListener('click', () => {
